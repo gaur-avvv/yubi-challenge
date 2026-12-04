@@ -2,6 +2,33 @@
 
 YuGuard is an offline, standard-library runtime guard for recovery-call agent utterances. It normalizes speech-like number forms, masks sensitive identifiers, checks debt amounts against an account ledger, evaluates policy obligations, and appends a hash-chained audit record. The implementation is a core-first challenge prototype; see **Known limitations** before using it with real traffic.
 
+## One-command execution
+
+Run the full test suite and end-to-end 200-turn benchmark (completes in ~3 seconds, offline, stdlib-only):
+
+```text
+make run
+```
+
+Or directly with Python (no `make` required):
+
+```text
+python -m unittest discover -s tests -v && python tools/benchmark.py
+```
+
+Or with Docker:
+
+```text
+docker build -t yuguard . && docker run --rm yuguard
+```
+
+## Architectural execution flow
+
+1. **Pre-dial gate (`POST /v1/session/init`)**: Validates `SessionInit`, checks borrower-local contact hours (`INV-01`) and daily attempt caps (`INV-11`) via compiled TOML policy monitors, and records trusted `rpv_matched_factors >= 2`.
+2. **Turn guard (`POST /v1/guard/check`)**: Enforces strict sequence ordering (`INV-14`), normalizes Unicode/spoken numbers, masks PII (`INV-13`), extracts `Decimal` amounts and checks ledger grounding (`INV-08`), evaluates 14 provenance-tagged policy invariants, and advances the monotonic call FSM.
+3. **Advisory Tier-2 fallback**: Runs only after L1 `ALLOW` on `redacted_text` using `models/tier2_linear.json` (char 3–5-gram TF-IDF + L2 logistic); escalates high/uncertain/unavailable/timed-out scores to `REVIEW` without overriding hard L1 decisions.
+4. **Tamper-evident audit**: Appends canonical JSON rows with `policy_hash`, `model_hash`, SHA-256 chain links, and hourly Merkle roots to SQLite WAL.
+
 ## Requirements and quick checks
 
 - Python 3.12+

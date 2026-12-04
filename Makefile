@@ -4,6 +4,7 @@ PYTHON ?= python
 
 # The default path is deliberately stdlib-only and performs no network access.
 run: test
+	$(PYTHON) tools/benchmark.py
 
 test:
 	$(PYTHON) -m unittest discover -s tests -v
