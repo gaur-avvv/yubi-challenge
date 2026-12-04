@@ -13,7 +13,7 @@ TurnEvent
   → append redacted audit row (SQLite WAL, SHA-256 chain, hourly Merkle root)
 ```
 
-The package is split into `schemas`, `normalizer`, `pii`, `amounts`, `ledger_math`, `classify`, `policy_compiler`, `monitors`, `fsm`, `borrower_state`, `audit_ledger`, `stats`, and `pipeline`. The API adapter is isolated in `yuguard.api`; core modules do not import HTTP code. The default runtime uses only Python 3.12 standard-library modules.
+The package is split into `schemas`, `normalizer`, `pii`, `amounts`, `ledger_math`, `classify`, `policy_compiler`, `monitors`, `fsm`, `borrower_state`, `audit_ledger`, `stats`, `tier2`, and `pipeline`. The API adapter is isolated in `yuguard.api`; core modules do not import HTTP code. The default runtime uses only Python 3.12 standard-library modules.
 
 ## Policy compilation and monitor semantics
 
@@ -31,4 +31,4 @@ The classifier masks PII before returning text to the pipeline. The pipeline pas
 
 ## Explicit limits / next work
 
-The current implementation is a single-process prototype. It does not yet implement startup chain refusal, persistent call/FSM state recovery, gap buffering, a complete right-party-verification workflow, policy snapshot hot-reload, L2 model, offline adjudicator, batch/event dossier/SSE/tamper-demo routes, full structured metrics, benchmark, or frozen commit. A 40-row hand-authored golden scenario corpus is present, but only schema/count validation runs; expected verdicts are not yet end-to-end evaluated. Independent synthetic train/eval generators, token-Jaccard and 5-gram overlap audit, word-count tool, and a basic GitHub Actions workflow are present; this does not replace external evaluation. The HTTP surface is intentionally smaller than the approved target. Those omissions are recorded here rather than hidden behind a production-readiness claim.
+The current implementation is a single-process prototype. It includes `PolicySnapshotManager` and `Tier2LinearFallback` with atomic `reload()`/`rollback()`, `tools/benchmark.py`, `Dockerfile`, and 51 automated tests (including adversarial Unicode/PII and concurrent stress tests). It does not yet implement startup chain refusal, persistent call/FSM state recovery, gap buffering, batch/event dossier/SSE/tamper-demo routes, or production-corpus evaluation. A 40-row hand-authored golden scenario corpus is present and format-checked. Independent synthetic train/eval generators, token-Jaccard and 5-gram overlap audit, word-count tool, and GitHub Actions CI are present; this does not replace external evaluation. Those omissions are recorded here rather than hidden behind a production-readiness claim.

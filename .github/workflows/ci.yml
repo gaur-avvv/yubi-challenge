@@ -16,5 +16,7 @@ jobs:
         run: python -m compileall -q src tests tools data
       - name: Run offline test suite
         run: python -m unittest discover -s tests -v
+      - name: Run end-to-end benchmark
+        run: python tools/benchmark.py
       - name: Check submission word limit
         run: python tools/wordcount.py SUBMISSION.md --max 800

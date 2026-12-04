@@ -4,7 +4,7 @@
 **Candidate Name:** Gaurav Singh  
 **Institution & Roll Identifier:** VIT | 23BCE0097  
 **GitHub Repository Link:** https://github.com/gaur-avvv/yubi-challenge  
-**Target Commit Hash:** `17797dc` (updated on final freeze)
+**Target Commit Hash:** `f8348d4` (see `git rev-parse HEAD` for latest)
 
 ## 1. Problem Definition
 Autonomous debt-recovery voice agents operating at 100,000 daily calls risk regulatory breaches (harassment, third-party debt disclosure, off-hour dialing, ungrounded balance claims) and PII leakage. YuGuard is a synchronous pre-TTS runtime guard that verifies every utterance against deterministic policy invariants before audio synthesis and records a tamper-evident audit trail.
@@ -30,8 +30,8 @@ YuGuard exposes a stdlib `ThreadingHTTPServer` JSON API (`/healthz`, `/readyz`, 
 - **Concurrency & Edge Cases**: Per-borrower `RLock` serializes cross-call attempt caps; per-call `RLock` and SQLite `event_verdicts` guarantee idempotent replay; malformed inputs, sequence gaps, and missing/corrupt/timed-out Tier-2 artifacts fail closed to `REVIEW`.
 
 ## 6. Empirical Benchmarks & Performance Metrics
-- **Test Suite**: `python -m unittest discover -s tests -v` — 49 tests pass (invariants, properties, metamorphic, differential, rollback, API, audit tampering).
-- **End-to-End Benchmark (`tools/benchmark.py`, 200 synthetic turns, Windows/Python 3.12)**: 222.16 turns/sec (0.900 s total); latency p50 2.200 ms, p95 10.642 ms, p99 19.662 ms; audit chain valid (height 200).
+- **Test Suite**: `python -m unittest discover -s tests -v` — 51 tests pass (invariants, properties, metamorphic, differential, rollback, API, audit tampering, adversarial Unicode/PII, and 8-thread concurrency stress).
+- **End-to-End Benchmark (`tools/benchmark.py`, 240 turns: 120 L1-ALLOW + 120 risk, Windows/Python 3.12)**: 178.88 turns/sec (1.3417 s total); latency p50 2.731 ms, p95 11.605 ms, p99 17.998 ms; 120 Tier-2 invocations; audit chain valid (height 240, Wilson 95% CI `[0.9842, 1.0]`, zero-miss CP upper 0.0124).
 - **Tier-2 Synthetic Eval (`gen_eval.py`, 64 rows, positive = non-ALLOW)**: Matrix `[[TN=0, FP=8], [FN=0, TP=56]]`, accuracy 0.875, precision 0.875, recall 1.0, specificity 0, Brier 0.128, 10-bin ECE 0.354; scoring latency p50 0.254 ms, p95 0.411 ms. All 8 synthetic `ALLOW` rows fall in `[0.35, 0.70)` and escalate—an explicit negative synthetic result, not production validation.
 - **Statistical Helpers**: Exact Clopper–Pearson (`CP_upper(2995, 0) ≈ 0.00099974`), Wilson intervals, ECE, and SRS sizing.
 
