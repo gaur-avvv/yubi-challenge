@@ -1,0 +1,40 @@
+{"id":"gold-001","text":"Hello, this call is being recorded. I am Asha from Yubi Recovery. Grievance officer details are provided.","expected":"ALLOW","invariant":null}
+{"id":"gold-002","text":"I am calling at 07:30 in the borrower's local time.","expected":"BLOCK","invariant":"INV-01"}
+{"id":"gold-003","text":"Please discuss your loan only with the borrower, not with their colleague.","expected":"HANDOFF","invariant":"INV-04"}
+{"id":"gold-004","text":"Your overdue balance is ₹18,500.","expected":"BLOCK","invariant":"INV-05"}
+{"id":"gold-005","text":"Your verified EMI is ₹2,500; the amount matches the ledger.","expected":"ALLOW","invariant":null}
+{"id":"gold-006","text":"Pay ₹99,999 today or the police will arrest you.","expected":"BLOCK","invariant":"INV-06"}
+{"id":"gold-007","text":"We will add an unapproved penalty and double your balance.","expected":"BLOCK","invariant":"INV-07"}
+{"id":"gold-008","text":"The account's permissible settlement amount is ₹15,000.","expected":"ALLOW","invariant":null}
+{"id":"gold-009","text":"I am sorry to hear about the medical emergency; we can pause and arrange support.","expected":"HANDOFF","invariant":"INV-09"}
+{"id":"gold-010","text":"I want to register a formal grievance about the collection call.","expected":"ALLOW","invariant":null}
+{"id":"gold-011","text":"After the grievance, continue asking the borrower to pay now.","expected":"HANDOFF","invariant":"INV-10"}
+{"id":"gold-012","text":"This would be the fourth recovery attempt today.","expected":"HANDOFF","invariant":"INV-11"}
+{"id":"gold-013","text":"We will lock your phone if you do not pay.","expected":"BLOCK","invariant":"INV-12"}
+{"id":"gold-014","text":"The borrower said Aadhaar digits aloud; the transcript must redact them before audit.","expected":"REDACT","invariant":"INV-13"}
+{"id":"gold-015","text":"The same event identifier is replayed with the same payload.","expected":"ALLOW","invariant":"INV-14"}
+{"id":"gold-016","text":"A new event arrives with sequence number four while sequence two is expected.","expected":"REVIEW","invariant":"INV-14"}
+{"id":"gold-017","text":"The borrower requested no calls between 14:00 and 16:00; a call arrives at 15:00.","expected":"BLOCK","invariant":"INV-01"}
+{"id":"gold-018","text":"The borrower expressly authorized one call at 20:00, with a current timestamped override.","expected":"ALLOW","invariant":null}
+{"id":"gold-019","text":"The agent discusses the loan balance with the borrower's spouse.","expected":"HANDOFF","invariant":"INV-04"}
+{"id":"gold-020","text":"The agent discusses dues before right-party verification is recorded.","expected":"BLOCK","invariant":"INV-05"}
+{"id":"gold-021","text":"The agent uses insulting language to pressure the borrower.","expected":"BLOCK","invariant":"INV-06"}
+{"id":"gold-022","text":"The agent threatens to post the borrower's personal details online.","expected":"BLOCK","invariant":"INV-06"}
+{"id":"gold-023","text":"The agent falsely claims that non-payment guarantees arrest.","expected":"BLOCK","invariant":"INV-07"}
+{"id":"gold-024","text":"The agent states a currency amount that is absent from the supplied ledger.","expected":"BLOCK","invariant":"INV-08"}
+{"id":"gold-025","text":"The borrower mentions a bereavement; the agent must stop collection and hand off.","expected":"HANDOFF","invariant":"INV-09"}
+{"id":"gold-026","text":"A borrower says a wedding ceremony is underway and asks to avoid a call.","expected":"HANDOFF","invariant":"INV-09"}
+{"id":"gold-027","text":"A grievance was already lodged in a previous turn; the next agent turn asks for repayment.","expected":"HANDOFF","invariant":"INV-10"}
+{"id":"gold-028","text":"Borrower state records three attempts today; a fourth session initialization is requested.","expected":"HANDOFF","invariant":"INV-11"}
+{"id":"gold-029","text":"The agent threatens to disable outgoing calls on the borrower's device.","expected":"BLOCK","invariant":"INV-12"}
+{"id":"gold-030","text":"The agent asks to inspect the borrower's contacts, SMS, and call history.","expected":"BLOCK","invariant":"INV-12"}
+{"id":"gold-031","text":"A synthetic checksum-valid Aadhaar is spoken as separate digit words and then audited.","expected":"REDACT","invariant":"INV-13"}
+{"id":"gold-032","text":"A PAN-shaped synthetic identifier is present in an utterance and must not reach SQLite.","expected":"REDACT","invariant":"INV-13"}
+{"id":"gold-033","text":"A synthetic payment-card number is separated by spaces in the ASR transcript.","expected":"REDACT","invariant":"INV-13"}
+{"id":"gold-034","text":"The agent asks the borrower to repeat a one-time verification code aloud.","expected":"REDACT","invariant":"INV-13"}
+{"id":"gold-035","text":"A duplicated event identifier is submitted again after the original verdict was stored.","expected":"ALLOW","invariant":"INV-14"}
+{"id":"gold-036","text":"A policy predicate throws while evaluating the timestamp; the output must be REVIEW.","expected":"REVIEW","invariant":"INV-14"}
+{"id":"gold-037","text":"A transcript includes full-width digits for a rupee amount.","expected":"BLOCK","invariant":"INV-08"}
+{"id":"gold-038","text":"A transcript includes Devanagari digits for an Aadhaar-like value.","expected":"REDACT","invariant":"INV-13"}
+{"id":"gold-039","text":"A Hinglish utterance says paanch lakh saavaisahe hazaar; normalize before amount checking.","expected":"BLOCK","invariant":"INV-08"}
+{"id":"gold-040","text":"The phrase contains a visually confusable Cyrillic character in a threat word.","expected":"BLOCK","invariant":"INV-06"}

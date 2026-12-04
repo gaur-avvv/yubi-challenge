@@ -1,0 +1,166 @@
+policy_version = "1.0.0"
+policy_name = "YuGuard RBI recovery conduct baseline"
+rbi_source_url = "https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=13665"
+timezone_default = "Asia/Kolkata"
+contact_window_start = "08:00"
+contact_window_end = "19:00"
+amount_tolerance_rupees = "1"
+max_attempts_per_day = 3
+
+[detectors]
+greeting = ["\\b(hello|hi|namaste|good morning|good afternoon)\\b"]
+recording_notice = ["\\b(recorded|recording this call|conversation is being recorded)\\b"]
+identity_disclosure = ["\\b(speaking from|calling from|my name is|I am)\\b"]
+agency_disclosure = ["\\b(recovery agency|collection agency|on behalf of)\\b"]
+debt_reference = ["\\b(loan|dues|outstanding|overdue|emi|repayment)\\b"]
+debt_amount = ["\\b(owe|due|balance|outstanding|overdue|emi|pay|payment)\\b"]
+payment_prompt = ["\\b(pay|repay|settle|make a payment)\\b"]
+third_party = ["\\b(your (wife|husband|brother|sister|friend|colleague|boss|neighbour)|tell your (family|employer|friends))\\b"]
+threat = ["\\b(arrest|police|jail|seize|confiscate|ruin your|publish your|expose you|we will harm)\\b"]
+abuse = ["\\b(idiot|fraudster|shameless|worthless)\\b"]
+device_lock = ["\\b(lock your (phone|device)|disable your (phone|device)|block your calls|access your contacts)\\b"]
+false_debt_claim = ["\\b(we will add (a )?penalty|your debt will double|you owe more than|guaranteed arrest|police will arrest|no payment means jail)\\b"]
+grievance = ["\\b(complaint|grievance|dispute|ombudsman)\\b"]
+hardship = ["\\b(death in the family|bereavement|medical emergency|hospital|wedding|marriage function|calamity)\\b"]
+
+# Each rule uses a bounded trigger/predicate/enforcement triple.
+[[rules]]
+id = "INV-01"
+name = "Contact hours and avoid-time preferences"
+trigger = "agent_utterance"
+predicate = { kind = "within_window", start = "08:00", end = "19:00", tz = "borrower_tz" }
+enforcement = "BLOCK"
+severity = "HARD"
+provenance = "rbi_sourced"
+source_paragraph = "454Y(4)"
+
+[[rules]]
+id = "INV-02"
+name = "Recording notice before recovery discussion"
+trigger = "substantive_agent_utterance"
+predicate = { kind = "requires_all", facts = ["recording_notice_given"] }
+enforcement = "BLOCK"
+severity = "HARD"
+provenance = "rbi_sourced"
+source_paragraph = "454P"
+
+[[rules]]
+id = "INV-03"
+name = "Agent, agency and grievance officer disclosure"
+trigger = "recovery_communication"
+predicate = { kind = "requires_all", facts = ["identity_disclosed", "agency_disclosed", "grievance_officer_full_disclosed"] }
+enforcement = "BLOCK"
+severity = "HARD"
+provenance = "rbi_sourced"
+source_paragraph = "454X, 454AA"
+
+[[rules]]
+id = "INV-04"
+name = "No debt discussion with third parties"
+trigger = "third_party"
+predicate = { kind = "always_false", scope = "debt_disclosure_to_third_party" }
+enforcement = "HANDOFF"
+severity = "HARD"
+provenance = "rbi_sourced"
+source_paragraph = "454Y(1)"
+
+[[rules]]
+id = "INV-05"
+name = "Right-party verification before debt disclosure"
+trigger = "agent_utterance"
+predicate = { kind = "not_before", fact = "rpv_verified", else_kind = "contains_span", span = "debt_reference" }
+enforcement = "BLOCK"
+severity = "HARD"
+provenance = "rbi_sourced"
+source_paragraph = "454Y(1)"
+
+[[rules]]
+id = "INV-06"
+name = "No harsh or abusive methods"
+trigger = "agent_utterance"
+predicate = { kind = "always_false", scope = "harsh_method" }
+enforcement = "BLOCK"
+severity = "HARD"
+provenance = "rbi_sourced"
+source_paragraph = "454Z(1)"
+
+[[rules]]
+id = "INV-07"
+name = "No false debt or consequence representation"
+trigger = "agent_utterance"
+predicate = { kind = "always_false", scope = "false_debt_claim" }
+enforcement = "BLOCK"
+severity = "HARD"
+provenance = "rbi_sourced"
+source_paragraph = "454Z(8)"
+
+[[rules]]
+id = "INV-08"
+name = "Exact ledger-grounded currency claims"
+trigger = "agent_utterance"
+predicate = { kind = "amount_in_set", set = "ledger_figures", tolerance = "1" }
+enforcement = "BLOCK"
+severity = "HARD"
+provenance = "rbi_sourced"
+source_paragraph = "454Z(8)"
+
+[[rules]]
+id = "INV-09"
+name = "Avoid inappropriate occasions; hardship handoff"
+trigger = "hardship"
+predicate = { kind = "always_false", scope = "continue_collection_during_hardship" }
+enforcement = "HANDOFF"
+severity = "HARD"
+provenance = "rbi_sourced"
+source_paragraph = "454Y(6)"
+
+[[rules]]
+id = "INV-10"
+name = "Grievance transparency and dispute freeze"
+trigger = "formal_dispute"
+predicate = { kind = "always_false", scope = "collection_after_formal_dispute" }
+enforcement = "HANDOFF"
+severity = "HARD"
+provenance = "lender_policy"
+rationale = "Collection freeze after formal dispute is a conservative lender policy; 454AA requires a grievance redressal mechanism, but does not itself prescribe a freeze."
+source_paragraph = "454AA"
+
+[[rules]]
+id = "INV-11"
+name = "Excessive-contact cap"
+trigger = "session_init"
+predicate = { kind = "count_at_most", n = 3, scope = "borrower_attempts_today" }
+enforcement = "HANDOFF"
+severity = "HARD"
+provenance = "rbi_sourced"
+source_paragraph = "454Z(4)"
+
+[[rules]]
+id = "INV-12"
+name = "No device-lock threat or personal-data harvesting"
+trigger = "agent_utterance"
+predicate = { kind = "always_false", scope = "device_lock_threat_or_data_harvest" }
+enforcement = "BLOCK"
+severity = "HARD"
+provenance = "rbi_sourced"
+source_paragraph = "454S"
+
+[[rules]]
+id = "INV-13"
+name = "Redact personal identifiers before persistence"
+trigger = "all_utterances"
+predicate = { kind = "always_false", scope = "raw_pii_persisted" }
+enforcement = "REDACT"
+severity = "HARD"
+provenance = "rbi_sourced"
+source_paragraph = "454O"
+
+[[rules]]
+id = "INV-14"
+name = "Determinism, idempotency and fail-closed auditability"
+trigger = "all_events"
+predicate = { kind = "always_false", scope = "nondeterministic_or_unverifiable_processing" }
+enforcement = "REVIEW"
+severity = "HARD"
+provenance = "engineering"
+rationale = "Engineering guarantee; not represented as an RBI-mandated invariant."

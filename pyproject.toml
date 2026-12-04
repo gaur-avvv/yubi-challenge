@@ -1,0 +1,13 @@
+[project]
+name = "yuguard"
+version = "1.0.0"
+description = "Offline, stdlib runtime verification for recovery-call agents"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest==8.3.5", "hypothesis==6.127.5"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
