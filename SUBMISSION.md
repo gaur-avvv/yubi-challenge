@@ -4,7 +4,7 @@
 **Candidate Name:** Gaurav Singh  
 **Institution & Roll Identifier:** VIT | 23BCE0097  
 **GitHub Repository Link:** https://github.com/gaur-avvv/yubi-challenge  
-**Target Commit Hash:** `[INSERT_FINAL_GIT_REV_PARSE_HEAD_HERE]`
+**Target Commit Hash:** `460bd2e07ec0e1d0ec58c0a2a79a1c60e48f70e4`
 
 ## 1. Problem Definition
 Debt-recovery voice agents risk harassment, third-party disclosure, off-hour dialing, ungrounded balance claims, and PII leakage. YuGuard is a synchronous pre-TTS guard that checks deterministic policy invariants and records tamper-evident audit events.
@@ -30,7 +30,7 @@ curl -X POST http://127.0.0.1:8000/v1/guard/check \\
   -d '{"event_id":"e1","call_id":"c1","seq":1,"ts":"2026-12-06T12:01:00+05:30","speaker":"agent","text":"Please pay 50000 rupees to your account"}'
 ```
 
-Set `YUGUARD_API_KEY` to the configured API key; omit the Authorization header when bearer authentication is disabled. The guard returns a verdict object with `decision`, `redacted_text`, and `audit_hash`; the ungrounded ₹50,000 claim is rejected/escalated rather than represented as `ALLOW`.
+Set `YUGUARD_API_KEY` when bearer auth is enabled. The guard returns `decision`, `redacted_text`, and `audit_hash`; the ungrounded ₹50,000 claim is rejected/escalated, not `ALLOW`.
 
 ## 4. System Architecture & Technical Approach
 - **Runtime**: Pure Python 3.12 standard library (`pyproject.toml`, `Dockerfile`), zero third-party runtime dependencies.
@@ -51,7 +51,7 @@ Set `YUGUARD_API_KEY` to the configured API key; omit the Authorization header w
 
 ## 7. Trade-Off Analysis & Scalability Limits
 - **Trade-offs**: Stdlib-only runtime eliminates dependency drift and pickle risk at the cost of single-process throughput; strict sequence checking avoids buffering complexity.
-- **10× Scale Bottlenecks**: Single-process `ThreadingHTTPServer` GIL contention and SQLite `BEGIN IMMEDIATE` global audit-chain lock. Remediation: Deploy stateless L1 guard workers behind an NGINX reverse proxy, utilize Redis for distributed, cross-call borrower-state rate limiting, and batch SQLite Merkle root updates asynchronously via a local message queue to eliminate global write lock contention.
+- **10× Scale Bottlenecks**: Single-process `ThreadingHTTPServer` GIL contention and SQLite `BEGIN IMMEDIATE` global audit-chain lock. Remediation: Deploy stateless L1 guard workers behind an NGINX reverse proxy, use Redis for distributed cross-call borrower-state rate limiting, and batch SQLite Merkle root updates asynchronously via a local queue to eliminate global write lock contention.
 
 ## 8. AI Assistance Audit Log
 - **Tools Used**: MiniMax Code.
