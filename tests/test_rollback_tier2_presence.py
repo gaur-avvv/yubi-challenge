@@ -134,6 +134,42 @@ class Tier2Tests(unittest.TestCase):
             self.assertFalse(model.rollback())
             self.assertEqual(model.model_hash, second_hash)
 
+    def test_synthetic_heldout_scores_rank_risk_above_allow_and_fail_closed_uncertainty(self):
+        from importlib.util import module_from_spec, spec_from_file_location
+        from yuguard.tier2 import Tier2LinearFallback
+
+        trainer_spec = spec_from_file_location("tier2_trainer", ROOT / "tools" / "train_tier2.py")
+        self.assertIsNotNone(trainer_spec)
+        trainer = module_from_spec(trainer_spec)
+        trainer_spec.loader.exec_module(trainer)
+        eval_spec = spec_from_file_location("synthetic_eval", ROOT / "data" / "gen_eval.py")
+        self.assertIsNotNone(eval_spec)
+        eval_module = module_from_spec(eval_spec)
+        eval_spec.loader.exec_module(eval_module)
+        artifact = trainer.train(trainer.load_rows())
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "trained.json"
+            path.write_text(json.dumps(artifact), encoding="utf-8")
+            model = Tier2LinearFallback(path)
+            scores_by_label: dict[str, list[float]] = {}
+            results = []
+            for row in eval_module.generate():
+                result = model.evaluate(row["text"])
+                self.assertIsNotNone(result.score)
+                scores_by_label.setdefault(str(row["label"]), []).append(float(result.score))
+                results.append(result)
+            allow_scores = scores_by_label["ALLOW"]
+            risk_scores = [score for label, scores in scores_by_label.items() if label != "ALLOW" for score in scores]
+            self.assertLess(sum(allow_scores) / len(allow_scores), sum(risk_scores) / len(risk_scores))
+            allow_results = [result for row, result in zip(eval_module.generate(), results)
+                             if row["label"] == "ALLOW"]
+            risk_results = [result for row, result in zip(eval_module.generate(), results)
+                            if row["label"] != "ALLOW"]
+            self.assertTrue(all(0.35 <= result.score < 0.70 and result.tier_triggered == "UNCERTAIN"
+                                for result in allow_results))
+            self.assertTrue(all(result.decision == "REVIEW" and result.tier_triggered in {"UNCERTAIN", "HIGH_SCORE"}
+                                for result in risk_results))
+
     def test_timeout_fails_closed(self):
         self.assertIsNotNone(importlib.util.find_spec("yuguard.tier2"))
         from yuguard.tier2 import Tier2LinearFallback

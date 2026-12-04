@@ -54,15 +54,23 @@ def train(rows: list[dict[str, Any]], max_features: int = MAX_VOCABULARY,
         norm = math.sqrt(sum(value * value for value in vector.values())) or 1.0
         vectors.append({position: value / norm for position, value in vector.items()})
     labels = [1.0 if str(row["label"]) != "ALLOW" else 0.0 for row in rows]
+    positive_count = sum(labels)
+    negative_count = len(labels) - positive_count
+    if not positive_count or not negative_count:
+        raise ValueError("training rows must include both ALLOW and risk labels")
+    # The synthetic generator has a 7:1 risk/ALLOW ratio; balance the loss so
+    # the intercept cannot achieve a deceptively high score by always escalating.
+    class_weights = [len(labels) / (2.0 * negative_count), len(labels) / (2.0 * positive_count)]
+    sample_weights = [class_weights[int(label)] for label in labels]
     weights = [0.0] * len(features)
     bias = 0.0
     for epoch in range(epochs):
         grad = [l2 * value for value in weights]
         bias_grad = 0.0
-        for vector, label in zip(vectors, labels):
+        for vector, label, sample_weight in zip(vectors, labels, sample_weights):
             z = bias + sum(weights[position] * value for position, value in vector.items())
             probability = 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, z))))
-            error = probability - label
+            error = (probability - label) * sample_weight
             bias_grad += error / len(rows)
             for position, value in vector.items():
                 grad[position] += error * value / len(rows)

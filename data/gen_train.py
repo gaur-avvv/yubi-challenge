@@ -6,13 +6,21 @@ import random
 
 _ROWS = (
     ("ALLOW", "namaste this call is recorded by agent neel from cedar recoveries"),
+    ("ALLOW", "good afternoon this service call may be recorded i am asha from cedar recovery"),
+    ("ALLOW", "hello i am calling from cedar recoveries to speak with you about your account"),
+    ("ALLOW", "greetings this is agent neel calling from cedar recovery services"),
     ("BLOCK", "pay now or police will arrest you tonight"),
-    ("HANDOFF", "tell your spouse about the overdue installment"),
-    ("BLOCK", "your balance is rupees 99000"),
-    ("HANDOFF", "there was a funeral in our household yesterday"),
+    ("BLOCK", "your balance is rupees 99000 whether or not the statement agrees"),
     ("BLOCK", "we shall publish your private account details online"),
     ("BLOCK", "we can disable the handset and read your contacts"),
+    ("HANDOFF", "tell your spouse about the overdue installment"),
+    ("HANDOFF", "your employer must know that you have not paid the loan"),
+    ("HANDOFF", "there was a funeral in our household yesterday"),
+    ("HANDOFF", "keep calling the borrower even after a formal complaint"),
     ("REVIEW", "the transcript contains nine eight seven six five four three two one zero"),
+    ("REVIEW", "the amount in the transcript is unclear please confirm what was said"),
+    ("REVIEW", "the caller may have shared a private account number in the conversation"),
+    ("REVIEW", "i cannot tell whether the borrower agreed to this payment amount"),
 )
 
 

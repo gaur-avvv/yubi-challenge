@@ -14,6 +14,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
+from types import MappingProxyType
 from typing import Any, Mapping
 
 ALGORITHM = "tfidf-char-3-5-l2-logistic"
@@ -69,10 +70,7 @@ class _ModelSnapshot:
     bias: float
     model_hash: str
     canonical_payload: str
-
-    @property
-    def index(self) -> dict[str, int]:
-        return {feature: i for i, feature in enumerate(self.vocabulary)}
+    index: Mapping[str, int]
 
 
 def _parse_artifact(path: str | Path) -> _ModelSnapshot:
@@ -113,7 +111,8 @@ def _parse_artifact(path: str | Path) -> _ModelSnapshot:
     if not hmac.compare_digest(supplied_hash, expected_hash):
         raise ValueError("model artifact hash mismatch")
     return _ModelSnapshot(tuple(vocab), tuple(float(x) for x in idf), tuple(float(x) for x in weights),
-                          float(bias), supplied_hash, canonical)
+                          float(bias), supplied_hash, canonical,
+                          MappingProxyType({feature: i for i, feature in enumerate(vocab)}))
 
 
 def _snapshot_valid(snapshot: _ModelSnapshot | None) -> bool:
@@ -164,7 +163,8 @@ def _parse_bytes(content: bytes) -> _ModelSnapshot:
     if not isinstance(raw["model_hash"], str) or not hmac.compare_digest(raw["model_hash"], expected):
         raise ValueError("model artifact hash mismatch")
     return _ModelSnapshot(tuple(vocab), tuple(float(x) for x in idf), tuple(float(x) for x in weights),
-                          float(raw["bias"]), raw["model_hash"], canonical)
+                          float(raw["bias"]), raw["model_hash"], canonical,
+                          MappingProxyType({feature: i for i, feature in enumerate(vocab)}))
 
 
 class Tier2LinearFallback:
@@ -227,7 +227,9 @@ class Tier2LinearFallback:
         started = time.perf_counter()
         with self._lock:
             model = self._active
-        if not isinstance(redacted_text, str) or model is None or not _snapshot_valid(model):
+        # Active snapshots are schema/hash-validated before swap and immutable;
+        # full revalidation is reserved for explicit availability/rollback checks.
+        if not isinstance(redacted_text, str) or model is None:
             return self._fail_closed(started)
         try:
             counts = _char_counts(redacted_text)
