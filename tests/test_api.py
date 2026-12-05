@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import http.client
+import os
+from unittest.mock import patch
 import sys
 import threading
 import unittest
@@ -15,6 +17,20 @@ from yuguard.config import Settings
 
 
 class ApiTests(unittest.TestCase):
+    def test_demo_key_default_and_explicit_override(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(Settings().api_key, "123456")
+        with patch.dict(os.environ, {"YUGUARD_API_KEY": "custom-test-key"}):
+            self.assertEqual(Settings().api_key, "custom-test-key")
+
+    def test_demo_key_forces_loopback_even_with_wildcard_host(self):
+        server = make_server(Settings(host="0.0.0.0", port=0, api_key="123456"))
+        try:
+            self.assertEqual(server.server_address[0], "127.0.0.1")
+        finally:
+            server.server_close()
+            server.yuguard_pipeline.close()
+
     def test_unauthenticated_mode_forces_loopback_binding(self):
         server = make_server(Settings(host="0.0.0.0", port=0, api_key=None))
         try:

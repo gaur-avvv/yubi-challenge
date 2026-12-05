@@ -25,6 +25,12 @@ python tools/benchmark.py
 python tools/eval_tier2.py
 ```
 
+Frontend behavior regression tests use Node.js 18+ and no npm dependencies (Node is not required to run the API):
+
+```text
+node --test tests/frontend_console.test.cjs
+```
+
 On Linux/macOS with `make` installed:
 
 ```text
@@ -65,30 +71,90 @@ python -m compileall -q src tests
 
 The TOML policy is at `config/policy.toml`; RBI excerpts and source URLs are in `docs/rbi_source_extract.md`. The test suite uses synthetic identifiers only. Do not use real Aadhaar, PAN, payment-card or OTP data for testing.
 
-## Local API
+## Clone, configure, and run the frontend + API
 
-The API uses `http.server.ThreadingHTTPServer`. To start it from the repository root on **any OS** (Windows, macOS, Linux):
+Clone the repository, then enter its directory (same commands in PowerShell, Bash, macOS, and Linux):
 
 ```text
-python -c "import sys; sys.path.insert(0, 'src'); from yuguard.cli import main; raise SystemExit(main(['serve']))"
+git clone https://github.com/gaur-avvv/yubi-challenge.git
+cd yubi-challenge
 ```
 
-Or using `PYTHONPATH`:
+The API also serves the browser console at [http://127.0.0.1:8000/](http://127.0.0.1:8000/), so the UI and API share one origin; no frontend package manager, CORS allow-list, or separate frontend process is needed. The console supports session initialization, turn checks, redacted verdicts, session end, readiness, and explicit audit verification. The API key is entered in the console for the current page only and is not written to browser storage.
 
-- **Linux / macOS**: `PYTHONPATH=src python3 -m yuguard.cli serve`
-- **Windows PowerShell**: `$env:PYTHONPATH="src"; python -m yuguard.cli serve`
-- **Windows CMD**: `set PYTHONPATH=src` then `python -m yuguard.cli serve`
+### Run locally on Windows PowerShell
 
-Default binding is loopback (`127.0.0.1:8000`). Set `YUGUARD_API_KEY` to enable bearer-token checks on `/v1/*`; set `YUGUARD_LEDGER` to choose the SQLite ledger path. The worker pool is bounded by `YUGUARD_MAX_WORKERS` (default 64, saturated requests get `503`), and `YUGUARD_RATE_LIMIT_PER_MINUTE` enables an optional per-IP token bucket (default 6000; set `0` to disable). CORS is disabled unless an origin is explicitly allow-listed. The currently implemented routes are `/healthz`, `/readyz`, `/metrics`, `/v1/session/init`, `/v1/session/end`, `/v1/guard/check`, `/v1/audit/verify`, and `/v1/metrics`.
+Open PowerShell in the cloned `yubi-challenge` directory. For a disposable loopback-only local demo, use the requested sample key `123456`; the API binds to `127.0.0.1` by default. This key is intentionally weak: never use it in Docker, on a shared network, or with `YUGUARD_HOST=0.0.0.0`. Generate a random PII salt and start the API (which serves frontend and backend):
 
-Quick API check (works with `curl` on Linux/macOS/Windows):
+```powershell
+$env:YUGUARD_HOST = "127.0.0.1"
+$env:YUGUARD_API_KEY = "123456"
+$env:YUGUARD_PII_SALT = python -c "import secrets; print(secrets.token_urlsafe(32))"
+$env:PYTHONPATH = "src"
+python -m yuguard.cli serve
+```
+
+Keep that terminal open. Open the browser console at `http://127.0.0.1:8000/` and enter `123456` in the API key field. Stop the server with Ctrl+C.
+
+### Run locally on macOS or Linux (Bash)
+
+Open a terminal in the cloned `yubi-challenge` directory. As above, `123456` is only for disposable loopback testing; use a random key for containers or any network-accessible deployment:
+
+```bash
+export YUGUARD_HOST="127.0.0.1"
+export YUGUARD_API_KEY="123456"
+export YUGUARD_PII_SALT="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export PYTHONPATH=src
+python3 -m yuguard.cli serve
+```
+
+Keep that terminal open. Open `http://127.0.0.1:8000/` and enter `123456` in the console. Stop the server with Ctrl+C. For a containerized demo, generate random credentials in the same shell before running Compose:
+
+```bash
+export YUGUARD_API_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export YUGUARD_PII_SALT="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+docker compose up --build
+```
+
+The default API key is `123456` for local demos; `/v1/*` requires `Authorization: Bearer 123456` unless you configure another key. This sample key (or an explicitly empty key) forces loopback binding even when `YUGUARD_HOST` requests another address. Docker port forwarding therefore requires a different, random key. The default bind is `127.0.0.1:8000`. Setting `YUGUARD_API_KEY` overrides the key used for bearer checks on `/v1/*`; setting `YUGUARD_LEDGER` chooses the SQLite ledger path. The worker pool is bounded by `YUGUARD_MAX_WORKERS` (default 64), and `YUGUARD_RATE_LIMIT_PER_MINUTE` controls the optional per-IP token bucket (default 6000; `0` disables it). Browser requests are same-origin. The API routes are `/`, `/healthz`, `/readyz`, `/metrics`, `/v1/session/init`, `/v1/session/end`, `/v1/guard/check`, `/v1/audit/verify`, and `/v1/metrics`.
+
+### Test the API directly
+
+The local console supplies a demo `rpv_matched_factors` value to exercise the call flow. This is a simulation, not evidence of identity verification; never expose that input to an untrusted live client. For a quick endpoint check, run the following from another terminal (use the same shell environment that holds `YUGUARD_API_KEY`):
 
 ```bash
 curl http://127.0.0.1:8000/healthz
-curl -X POST http://127.0.0.1:8000/v1/session/init -H "Content-Type: application/json" -d '{"call_id":"c1","borrower_id":"b1","borrower_tz":"Asia/Kolkata","started_at":"2026-12-06T12:00:00+05:30","rpv_matched_factors":2,"ground_truth_ledger":{"principal_due":"20000","overdue_amount":"18500","emi_amount":"2500","min_settlement":"15000"}}'
-curl -X POST http://127.0.0.1:8000/v1/guard/check -H "Content-Type: application/json" -d '{"event_id":"e1","call_id":"c1","seq":1,"ts":"2026-12-06T12:01:00+05:30","speaker":"agent","text":"Please pay 50000 rupees to your account"}'
-curl http://127.0.0.1:8000/v1/audit/verify
+curl -H "Authorization: Bearer $YUGUARD_API_KEY" http://127.0.0.1:8000/readyz
+curl -X POST http://127.0.0.1:8000/v1/session/init -H "Authorization: Bearer $YUGUARD_API_KEY" -H "Content-Type: application/json" -d '{"call_id":"c1","borrower_id":"synthetic-b1","borrower_tz":"Asia/Kolkata","started_at":"2026-12-06T12:00:00+05:30","rpv_matched_factors":2,"ground_truth_ledger":{"principal_due":"20000","overdue_amount":"18500","emi_amount":"2500","min_settlement":"15000"}}'
+curl -X POST http://127.0.0.1:8000/v1/guard/check -H "Authorization: Bearer $YUGUARD_API_KEY" -H "Content-Type: application/json" -d '{"event_id":"e1","call_id":"c1","seq":1,"ts":"2026-12-06T12:01:00+05:30","speaker":"agent","text":"Please pay 50000 rupees to your account"}'
+curl -H "Authorization: Bearer $YUGUARD_API_KEY" http://127.0.0.1:8000/v1/audit/verify
 ```
+
+For the loopback demo, Windows PowerShell users can run these in a **second PowerShell terminal** (environment variables are not shared between terminals):
+
+```powershell
+$headers = @{ Authorization = "Bearer 123456" }
+Invoke-RestMethod http://127.0.0.1:8000/healthz
+$call = "demo-" + [guid]::NewGuid().ToString()
+$session = @{
+  call_id = $call; borrower_id = $call; borrower_tz = "Asia/Kolkata"
+  started_at = (Get-Date).ToUniversalTime().ToString("o")
+  rpv_matched_factors = 2
+  ground_truth_ledger = @{ principal_due = "20000"; overdue_amount = "18500"; emi_amount = "2500"; min_settlement = "15000" }
+} | ConvertTo-Json
+Invoke-RestMethod http://127.0.0.1:8000/v1/session/init -Method Post -Headers $headers -ContentType "application/json" -Body $session
+$turn = @{
+  event_id = [guid]::NewGuid().ToString(); call_id = $call; seq = 1
+  ts = (Get-Date).ToUniversalTime().ToString("o"); speaker = "borrower"; text = "Thank you"
+} | ConvertTo-Json
+Invoke-RestMethod http://127.0.0.1:8000/v1/guard/check -Method Post -Headers $headers -ContentType "application/json" -Body $turn
+Invoke-RestMethod http://127.0.0.1:8000/v1/audit/verify -Headers $headers
+Invoke-RestMethod http://127.0.0.1:8000/v1/session/end -Method Post -Headers $headers -ContentType "application/json" -Body (@{ call_id = $call } | ConvertTo-Json)
+```
+
+Initialization outside the borrower's permitted contact hours is intentionally denied; do not bypass the policy to run a demo. Use synthetic data during the permitted window.
+
+Never commit generated API keys or salts. The browser demo and local SQLite state are not production-hardened for real borrower data; see **Phase 2 Production Roadmap** before any live deployment.
 
 ## Core safety behavior
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
 import sys
 import threading
 import time
@@ -26,6 +27,53 @@ class ApiHardeningTests(unittest.TestCase):
         host, port = server.server_address
         connection = http.client.HTTPConnection(host, port, timeout=5)
         return connection, host, port
+
+    def test_idle_socket_timeout_does_not_crash_request_logging(self) -> None:
+        settings = Settings(
+            host="127.0.0.1", port=0, api_key="unit-test-key",
+            request_timeout_seconds=0.05,
+        )
+        server = make_server(settings)
+        handler_errors: list[BaseException | None] = []
+        error_seen = threading.Event()
+
+        def record_handler_error(request: object, client_address: object) -> None:
+            handler_errors.append(sys.exc_info()[1])
+            error_seen.set()
+
+        server.handle_error = record_handler_error  # type: ignore[method-assign]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, port = server.server_address
+        try:
+            with socket.create_connection((host, port), timeout=2):
+                time.sleep(0.15)
+            self.assertFalse(error_seen.is_set(), f"request handler crashed: {handler_errors!r}")
+            connection = http.client.HTTPConnection(host, port, timeout=2)
+            connection.request("GET", "/healthz")
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            response.read()
+            connection.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            server.yuguard_pipeline.close()  # type: ignore[attr-defined]
+
+    def test_frontend_is_served_from_api_origin(self) -> None:
+        connection, host, port = self._serve()
+        try:
+            connection.request("GET", "/")
+            response = connection.getresponse()
+            body = response.read().decode("utf-8")
+            self.assertEqual(response.status, 200)
+            self.assertIn("YuGuard Console", body)
+            self.assertIn("/v1/session/init", body)
+            self.assertNotIn("localStorage", body)
+            self.assertNotIn("sessionStorage", body)
+            self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
+        finally:
+            connection.close()
 
     def test_security_headers_are_present(self) -> None:
         connection, host, port = self._serve()
