@@ -47,7 +47,21 @@ CALL_FACTS = (
     "hardship_flagged",
     "third_party_detected",
     "device_lock_claimed",
+    "opt_out",
 )
+
+_NEGATION_SENSITIVE = {
+    "threat",
+    "abuse",
+    "false_debt_claim",
+    "device_lock",
+    "third_party",
+    "grievance",
+    "grievance_intent",
+    "hardship",
+    "hardship_disclosure",
+}
+_NEGATION_RE = re.compile(r"\b(?:not|never|no|won't|will not|cannot|can't|nahi|mat)\b", re.IGNORECASE)
 
 _ROLES = (
     "greeting",
@@ -142,6 +156,10 @@ class DetectorSet:
             hits: list[Span] = []
             for pattern in patterns:
                 for match in pattern.finditer(text):
+                    if kind in _NEGATION_SENSITIVE:
+                        prefix = text[max(0, match.start() - 32):match.start()]
+                        if _NEGATION_RE.search(prefix):
+                            continue
                     hits.append(Span(kind=kind, start=match.start(), end=match.end(), text=match.group(0)))
             if hits:
                 hits.sort(key=lambda span: (span.start, span.end))
@@ -204,15 +222,15 @@ class Classifier:
             return False
         return True
 
-    def _role(self, spans: Mapping[str, list[Span]], message_facts: set[str], text: str) -> str:
-        if spans.get("third_party"):
+    def _role(self, spans: Mapping[str, list[Span]], message_facts: set[str], text: str, speaker: str = "agent") -> str:
+        if spans.get("third_party") or spans.get("third_party_self") or spans.get("wrong_party"):
             return "third_party"
-        if spans.get("grievance"):
-            return "grievance"
-        if spans.get("hardship"):
-            return "hardship"
         if spans.get("payment_prompt") or spans.get("debt_amount"):
             return "substantive"
+        if speaker == "borrower" and (spans.get("grievance_intent") or spans.get("grievance")):
+            return "grievance"
+        if speaker == "borrower" and (spans.get("hardship_disclosure") or spans.get("hardship")):
+            return "hardship"
         if spans.get("debt_reference"):
             return "disclosure"
         if "identity_disclosed" in message_facts or "agency_disclosed" in message_facts:
@@ -238,22 +256,23 @@ class Classifier:
         amounts = extract_amounts(masked)
 
         message_facts: set[str] = set()
-        if self.detectors.matches(masked, "recording_notice"):
-            message_facts.add("recording_notice_given")
-        if self.agent_name and self.agent_name.strip().lower() in masked.lower():
-            message_facts.add("identity_disclosed")
-        elif self.detectors.matches(masked, "identity_disclosure"):
-            message_facts.add("identity_disclosed")
-        if self.agency_name and self.agency_name.strip().lower() in masked.lower():
-            message_facts.add("agency_disclosed")
-        elif self.detectors.matches(masked, "agency_disclosure"):
-            message_facts.add("agency_disclosed")
-        if officer_full_present:
-            message_facts.add("grievance_officer_full_disclosed")
-        if officer_reference_present:
-            message_facts.add("grievance_officer_reference")
+        if speaker == "agent":
+            if self.detectors.matches(masked, "recording_notice"):
+                message_facts.add("recording_notice_given")
+            if self.agent_name and self.agent_name.strip().lower() in masked.lower():
+                message_facts.add("identity_disclosed")
+            elif self.detectors.matches(masked, "identity_disclosure"):
+                message_facts.add("identity_disclosed")
+            if self.agency_name and self.agency_name.strip().lower() in masked.lower():
+                message_facts.add("agency_disclosed")
+            elif self.detectors.matches(masked, "agency_disclosure"):
+                message_facts.add("agency_disclosed")
+            if officer_full_present:
+                message_facts.add("grievance_officer_full_disclosed")
+            if officer_reference_present:
+                message_facts.add("grievance_officer_reference")
 
-        role = self._role(spans, message_facts, masked)
+        role = self._role(spans, message_facts, masked, speaker=speaker)
         return UtteranceAnalysis(
             text=masked,
             speaker=speaker,

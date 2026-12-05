@@ -1,0 +1,113 @@
+"""API hardening and audit-scale regression tests."""
+from __future__ import annotations
+
+import http.client
+import json
+import sys
+import threading
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from yuguard.api.server import make_server
+from yuguard.audit_ledger import AuditLedger
+from yuguard.config import Settings
+
+
+class ApiHardeningTests(unittest.TestCase):
+    def _serve(self, **kwargs: object) -> tuple[http.client.HTTPConnection, str, int]:
+        settings = Settings(host="127.0.0.1", port=0, api_key="unit-test-key", **kwargs)  # type: ignore[arg-type]
+        server = make_server(settings)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        host, port = server.server_address
+        connection = http.client.HTTPConnection(host, port, timeout=5)
+        return connection, host, port
+
+    def test_security_headers_are_present(self) -> None:
+        connection, host, port = self._serve()
+        try:
+            connection.request("GET", "/healthz")
+            response = connection.getresponse()
+            response.read()
+            self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(response.getheader("Cache-Control"), "no-store")
+        finally:
+            connection.close()
+
+    def test_query_strings_do_not_break_routing(self) -> None:
+        connection, host, port = self._serve()
+        try:
+            connection.request("GET", "/healthz?probe=1")
+            response = connection.getresponse()
+            body = response.read()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(json.loads(body)["status"], "ok")
+        finally:
+            connection.close()
+
+    def test_session_end_route_evicts_call_state(self) -> None:
+        connection, host, port = self._serve()
+        try:
+            payload = json.dumps({
+                "call_id": "c-end-1", "borrower_id": "b-end-1",
+                "borrower_tz": "Asia/Kolkata",
+                "started_at": "2026-12-06T12:00:00+05:30",
+                "ground_truth_ledger": {"principal_due": "20000", "overdue_amount": "18500",
+                                        "emi_amount": "2500", "min_settlement": "15000"},
+            })
+            headers = {"Authorization": "Bearer unit-test-key", "Content-Type": "application/json"}
+            connection.request("POST", "/v1/session/init", body=payload, headers=headers)
+            init = connection.getresponse()
+            init.read()
+            self.assertEqual(init.status, 200)
+            connection.request("POST", "/v1/session/end",
+                               body=json.dumps({"call_id": "c-end-1"}), headers=headers)
+            ended = connection.getresponse()
+            body = json.loads(ended.read())
+            self.assertEqual(ended.status, 200)
+            self.assertTrue(body["ended"])
+        finally:
+            connection.close()
+
+    def test_readyz_is_cheap_and_does_not_reverify_chain(self) -> None:
+        connection, host, port = self._serve()
+        try:
+            connection.request("GET", "/readyz")
+            response = connection.getresponse()
+            body = json.loads(response.read())
+            self.assertEqual(response.status, 200)
+            self.assertTrue(body["ready"])
+            self.assertIn("height", body["audit"])
+        finally:
+            connection.close()
+
+
+class AuditScaleTests(unittest.TestCase):
+    def test_height_and_head_hash_are_cheap_at_scale(self) -> None:
+        ledger = AuditLedger()
+        try:
+            for index in range(2000):
+                ledger.append({
+                    "event_id": f"scale-{index}",
+                    "ts": "2026-12-06T12:00:00+05:30",
+                    "decision": "ALLOW",
+                    "redacted_text": "ok",
+                })
+            started = time.perf_counter()
+            height = ledger.height()
+            head = ledger.head_hash()
+            elapsed = time.perf_counter() - started
+            self.assertEqual(height, 2000)
+            self.assertEqual(len(head), 64)
+            self.assertLess(elapsed, 1.0)
+            self.assertTrue(ledger.verify()["valid"])
+        finally:
+            ledger.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

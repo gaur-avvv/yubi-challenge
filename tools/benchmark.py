@@ -111,6 +111,10 @@ def run_benchmark(risk_turns: int = 120, allow_turns: int = 120) -> dict[str, ob
     p95 = ordered[int(0.95 * (len(ordered) - 1))]
     p99 = ordered[int(0.99 * (len(ordered) - 1))]
     wilson_low, wilson_high = wilson_interval(total_turns, total_turns)
+    allow_decisions = sum(count for decision, count in decisions.items() if decision == "ALLOW")
+    review_decisions = sum(count for decision, count in decisions.items() if decision == "REVIEW")
+    block_decisions = sum(count for decision, count in decisions.items() if decision == "BLOCK")
+    handoff_decisions = sum(count for decision, count in decisions.items() if decision == "HANDOFF")
     return {
         "turns": total_turns,
         "cohorts": {"l1_allow_turns": allow_turns, "risk_turns": len(risk_rows)},
@@ -124,6 +128,10 @@ def run_benchmark(risk_turns: int = 120, allow_turns: int = 120) -> dict[str, ob
             "max": round(ordered[-1], 3),
         },
         "decisions": decisions,
+        "allow_rate": round(allow_decisions / total_turns, 4) if total_turns else 0.0,
+        "review_rate": round(review_decisions / total_turns, 4) if total_turns else 0.0,
+        "block_rate": round(block_decisions / total_turns, 4) if total_turns else 0.0,
+        "handoff_rate": round(handoff_decisions / total_turns, 4) if total_turns else 0.0,
         "audit_valid": bool(audit_status.get("valid")),
         "audit_height": int(audit_status.get("height", 0)),
         "stats": {

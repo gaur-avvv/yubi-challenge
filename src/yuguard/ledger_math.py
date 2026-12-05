@@ -30,13 +30,15 @@ class GroundingViolation:
     start: int
     end: int
     nearest_ledger_value: Decimal | None
+    allowed_values: tuple[Decimal, ...] = ()
 
     def describe(self) -> str:
-        allowed = (
-            ", ".join(str(value) for value in sorted(self.nearest_ledger_value or []))
-            if isinstance(self.nearest_ledger_value, (set, list, tuple))
-            else str(self.nearest_ledger_value)
-        )
+        if self.allowed_values:
+            allowed = ", ".join(str(value) for value in sorted(self.allowed_values))
+        elif isinstance(self.nearest_ledger_value, (set, list, tuple)):
+            allowed = ", ".join(str(value) for value in sorted(self.nearest_ledger_value))
+        else:
+            allowed = str(self.nearest_ledger_value)
         return (
             f"stated amount {self.raw} is not in the permissible ledger set "
             f"(allowed: {allowed})"
@@ -78,6 +80,7 @@ def check_grounding(
                 start=span.start,
                 end=span.end,
                 nearest_ledger_value=nearest,
+                allowed_values=tuple(sorted(allowed)),
             )
         )
     return violations

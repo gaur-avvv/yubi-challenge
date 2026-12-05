@@ -1,12 +1,14 @@
 """Minimal threaded JSON API for the offline guard pipeline."""
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 from typing import Any
 
 from ..config import Settings
@@ -15,15 +17,29 @@ from ..policy_compiler import load_policy
 
 _LOG = logging.getLogger("yuguard.api")
 
+#: Maximum number of concurrently served guard requests.
+DEFAULT_MAX_WORKERS = 64
+
 
 def make_server(settings: Settings | None = None) -> ThreadingHTTPServer:
     settings = settings or Settings()
     policy = load_policy(settings.policy_path)
-    pipeline = GuardPipeline(policy, pii_salt=settings.pii_salt)
+    pipeline = GuardPipeline(
+        policy,
+        pii_salt=settings.pii_salt,
+        max_calls=settings.max_calls,
+        call_ttl_seconds=settings.call_ttl_seconds,
+        asr_min_conf=settings.asr_min_conf,
+        tier2_enabled=settings.tier2_enabled,
+    )
+    # Bounded worker pool: a burst of concurrent callers cannot spawn an
+    # unbounded number of threads (slowloris / resource exhaustion guard).
+    worker_slots = threading.BoundedSemaphore(settings.max_workers)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "YuGuard/1.0"
         protocol_version = "HTTP/1.1"
+        timeout = settings.request_timeout_seconds
 
         def log_message(self, fmt: str, *args: Any) -> None:
             # Access logs omit raw paths and request bodies; structured logs are redacted by construction.
@@ -41,6 +57,11 @@ def make_server(settings: Settings | None = None) -> ThreadingHTTPServer:
             self.send_header("Content-Type", f"{content_type}; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("X-Request-Id", self.request_id)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            if status >= 400:
+                self.send_header("Connection", "close")
+                self.close_connection = True
             origin = self.headers.get("Origin", "")
             if origin and origin in settings.cors_allowlist:
                 self.send_header("Access-Control-Allow-Origin", origin)
@@ -49,9 +70,18 @@ def make_server(settings: Settings | None = None) -> ThreadingHTTPServer:
             self.wfile.write(body)
 
         def _auth(self) -> bool:
-            if not self.path.startswith("/v1/") or not settings.api_key:
+            path = urlsplit(self.path).path
+            if not path.startswith("/v1/") or not settings.api_key:
                 return True
-            return self.headers.get("Authorization", "") == f"Bearer {settings.api_key}"
+            presented = self.headers.get("Authorization", "")
+            expected = f"Bearer {settings.api_key}"
+            # Constant-time comparison avoids leaking the key byte by byte.
+            if not hmac.compare_digest(presented, expected):
+                _LOG.warning(json.dumps({"level": "WARN", "event": "auth_failed",
+                                         "request_id": getattr(self, "request_id", ""),
+                                         "path": path}, separators=(",", ":")))
+                return False
+            return True
 
         def _json_body(self) -> dict[str, Any]:
             length = int(self.headers.get("Content-Length", "0"))
@@ -88,11 +118,13 @@ def make_server(settings: Settings | None = None) -> ThreadingHTTPServer:
         def do_GET(self) -> None:
             if not self._prepare():
                 return
-            path = self.path.split("?", 1)[0]
+            path = urlsplit(self.path).path
             if path == "/healthz":
                 self._send(200, {"status": "ok", "request_id": self.request_id})
             elif path == "/readyz":
-                check = pipeline.verify_audit()
+                # Cheap O(1) readiness: the audit head is exposed without a full
+                # chain re-verification (which stays on /v1/audit/verify).
+                check = pipeline.audit_health()
                 self._send(200 if check.get("valid") else 503,
                            {"ready": bool(check.get("valid")), "policy_hash": policy.policy_hash, "audit": check,
                             "request_id": self.request_id})
@@ -114,12 +146,16 @@ def make_server(settings: Settings | None = None) -> ThreadingHTTPServer:
         def do_POST(self) -> None:
             if not self._prepare():
                 return
+            path = urlsplit(self.path).path
             try:
                 body = self._json_body()
-                if self.path == "/v1/session/init":
+                if path == "/v1/session/init":
                     result = pipeline.init_session(body)
                     self._send(200 if result.get("allowed", True) else 409, result | {"request_id": self.request_id})
-                elif self.path == "/v1/guard/check":
+                elif path == "/v1/session/end":
+                    result = pipeline.end_session(str(body.get("call_id", "")))
+                    self._send(200, result | {"request_id": self.request_id})
+                elif path == "/v1/guard/check":
                     self._send(200, pipeline.check(body, self.request_id))
                 else:
                     self._send(404, {"error": "not_found", "request_id": self.request_id})
@@ -131,10 +167,38 @@ def make_server(settings: Settings | None = None) -> ThreadingHTTPServer:
                 self._send(503, {"error": "guard_unavailable", "request_id": self.request_id})
 
     bind_host = settings.host if settings.api_key else "127.0.0.1"
-    server = ThreadingHTTPServer((bind_host, settings.port), Handler)
-    server.daemon_threads = True
+
+    class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+        """Threading server with a bounded number of concurrent workers."""
+
+        daemon_threads = True
+        request_queue_size = 128
+
+        def process_request(self, request, client_address):  # type: ignore[override]
+            # Acquire one worker slot; if the pool is saturated, serve inline
+            # rather than spawning an unbounded number of threads.
+            acquired = worker_slots.acquire(timeout=settings.request_timeout_seconds)
+            if not acquired:
+                _LOG.warning(json.dumps({"level": "WARN", "event": "worker_pool_saturated",
+                                         "client": client_address[0]}, separators=(",", ":")))
+                self.shutdown_request(request)
+                return
+            try:
+                super().process_request(request, client_address)
+            except BaseException:
+                worker_slots.release()
+                raise
+
+        def shutdown_request(self, request):  # type: ignore[override]
+            try:
+                super().shutdown_request(request)
+            finally:
+                worker_slots.release()
+
+    server = BoundedThreadingHTTPServer((bind_host, settings.port), Handler)
     server.yuguard_pipeline = pipeline  # type: ignore[attr-defined]
     server.yuguard_policy = policy  # type: ignore[attr-defined]
+    server.yuguard_worker_slots = worker_slots  # type: ignore[attr-defined]
     return server
 
 

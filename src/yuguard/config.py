@@ -67,6 +67,12 @@ class Settings:
     judge_api_key: str | None = field(default_factory=lambda: os.environ.get("YUGUARD_JUDGE_API_KEY") or None)
     log_level: str = field(default_factory=lambda: os.environ.get("YUGUARD_LOG_LEVEL", "INFO"))
     log_json: bool = field(default_factory=lambda: _flag("YUGUARD_LOG_JSON", True))
+    max_calls: int = field(default_factory=lambda: int(os.environ.get("YUGUARD_MAX_CALLS", "10000")))
+    call_ttl_seconds: float = field(default_factory=lambda: float(os.environ.get("YUGUARD_CALL_TTL_SECONDS", "3600")))
+    asr_min_conf: float = field(default_factory=lambda: float(os.environ.get("YUGUARD_ASR_MIN_CONF", "0.35")))
+    tier2_enabled: bool = field(default_factory=lambda: _flag("YUGUARD_TIER2_ENABLED", True))
+    max_workers: int = field(default_factory=lambda: int(os.environ.get("YUGUARD_MAX_WORKERS", "64")))
+    request_timeout_seconds: float = field(default_factory=lambda: float(os.environ.get("YUGUARD_REQUEST_TIMEOUT", "10")))
 
     @property
     def tamper_demo_enabled(self) -> bool:

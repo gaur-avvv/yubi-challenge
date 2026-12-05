@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from threading import RLock
 from typing import Any
@@ -38,10 +38,19 @@ class BorrowerStateStore:
             self._db.execute("INSERT INTO borrower_state VALUES (?, ?, ?) ON CONFLICT(borrower_id) DO UPDATE SET state_json=excluded.state_json, updated_at=excluded.updated_at",
                              (borrower_id, safe, datetime.now().astimezone().isoformat()))
 
+    @staticmethod
+    def prune_attempts(state: dict[str, Any], today: date | str, keep_days: int = 7) -> None:
+        ref = today if isinstance(today, date) else date.fromisoformat(str(today))
+        cutoff = (ref - timedelta(days=keep_days)).isoformat()
+        attempts = state.get("attempts_by_day")
+        if isinstance(attempts, dict):
+            state["attempts_by_day"] = {k: v for k, v in attempts.items() if str(k) >= cutoff}
+
     def record_attempt(self, borrower_id: str, day: date | str | None = None) -> int:
         day_key = day.isoformat() if isinstance(day, date) else (str(day) if day else date.today().isoformat())
         with self._lock:
             state = self.get(borrower_id)
+            self.prune_attempts(state, day_key)
             attempts = state.setdefault("attempts_by_day", {})
             attempts[day_key] = int(attempts.get(day_key, 0)) + 1
             self.put(borrower_id, state)
