@@ -218,6 +218,16 @@ def make_server(settings: Settings | None = None) -> ThreadingHTTPServer:
 
     # Public demo credentials must never enable a network-wide listener.
     bind_host = settings.host if settings.api_key and settings.api_key != "123456" else "127.0.0.1"
+    if settings.api_key == "123456":
+        _LOG.warning(
+            "YUGUARD_API_KEY is the public demo key '123456'; forcing loopback binding. "
+            "Set a random YUGUARD_API_KEY before any shared-host or container deployment."
+        )
+    _LOG.info(
+        json.dumps({"level": "INFO", "event": "server_start", "host": bind_host,
+                    "port": settings.port, "console": f"http://{bind_host}:{settings.port}/"},
+                   separators=(",", ":"))
+    )
 
     class BoundedThreadingHTTPServer(ThreadingHTTPServer):
         """Threading server with a bounded number of concurrent workers."""

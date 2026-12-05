@@ -1,6 +1,6 @@
 PYTHON ?= python
 
-.PHONY: run test full verify judge docker-judge bench eval tier2
+.PHONY: run test full verify judge bench eval tier2 serve env docker-judge docker-api
 
 # The default path is deliberately stdlib-only and performs no network access.
 run: test
@@ -28,6 +28,22 @@ eval:
 tier2:
 	$(PYTHON) tools/train_tier2.py
 
+# Frontend console regression tests (Node.js 18+, no npm install required).
+frontend-test:
+	node --test tests/frontend_console.test.cjs
+
+# Generate a .env with random secrets for the Docker demo.
+env:
+	$(PYTHON) tools/setup_env.py
+
+# Start the API and the browser console on http://127.0.0.1:8000/
+serve:
+	PYTHONPATH=src $(PYTHON) -m yuguard.cli serve
+
 docker-judge:
 	docker build -t yuguard .
 	docker run --rm yuguard
+
+docker-api:
+	$(PYTHON) tools/setup_env.py
+	docker compose up --build

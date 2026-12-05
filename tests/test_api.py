@@ -31,6 +31,24 @@ class ApiTests(unittest.TestCase):
             server.server_close()
             server.yuguard_pipeline.close()
 
+    def test_demo_key_emits_startup_warning(self):
+        with self.assertLogs("yuguard.api", level="WARNING") as captured:
+            server = make_server(Settings(host="127.0.0.1", port=0, api_key="123456"))
+            try:
+                self.assertTrue(any("123456" in message for message in captured.output))
+            finally:
+                server.server_close()
+                server.yuguard_pipeline.close()
+
+    def test_custom_key_emits_no_demo_key_warning(self):
+        with self.assertLogs("yuguard.api", level="INFO") as captured:
+            server = make_server(Settings(host="127.0.0.1", port=0, api_key="custom-test-key"))
+            try:
+                self.assertFalse(any("123456" in message for message in captured.output))
+            finally:
+                server.server_close()
+                server.yuguard_pipeline.close()
+
     def test_unauthenticated_mode_forces_loopback_binding(self):
         server = make_server(Settings(host="0.0.0.0", port=0, api_key=None))
         try:
