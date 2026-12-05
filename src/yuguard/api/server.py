@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -21,12 +22,43 @@ _LOG = logging.getLogger("yuguard.api")
 DEFAULT_MAX_WORKERS = 64
 
 
+class _PerIpTokenBucket:
+    """Small per-client token bucket; ``limit <= 0`` disables limiting."""
+
+    def __init__(self, per_minute: int) -> None:
+        self.limit = max(0, int(per_minute))
+        self.rate = self.limit / 60.0
+        self._buckets: dict[str, tuple[float, float]] = {}
+        self._lock = threading.Lock()
+        self._last_prune = time.monotonic()
+
+    def allow(self, client: str) -> bool:
+        if self.limit <= 0:
+            return True
+        now = time.monotonic()
+        with self._lock:
+            if now - self._last_prune > 300.0:
+                self._buckets = {
+                    key: value for key, value in self._buckets.items()
+                    if now - value[1] < 300.0
+                }
+                self._last_prune = now
+            tokens, last = self._buckets.get(client, (float(self.limit), now))
+            tokens = min(float(self.limit), tokens + (now - last) * self.rate)
+            if tokens < 1.0:
+                self._buckets[client] = (tokens, now)
+                return False
+            self._buckets[client] = (tokens - 1.0, now)
+            return True
+
+
 def make_server(settings: Settings | None = None) -> ThreadingHTTPServer:
     settings = settings or Settings()
     policy = load_policy(settings.policy_path)
     pipeline = GuardPipeline(
         policy,
         pii_salt=settings.pii_salt,
+        model_path=settings.model_path,
         max_calls=settings.max_calls,
         call_ttl_seconds=settings.call_ttl_seconds,
         asr_min_conf=settings.asr_min_conf,
@@ -34,7 +66,8 @@ def make_server(settings: Settings | None = None) -> ThreadingHTTPServer:
     )
     # Bounded worker pool: a burst of concurrent callers cannot spawn an
     # unbounded number of threads (slowloris / resource exhaustion guard).
-    worker_slots = threading.BoundedSemaphore(settings.max_workers)
+    worker_slots = threading.BoundedSemaphore(max(0, int(settings.max_workers)))
+    rate_limiter = _PerIpTokenBucket(settings.rate_limit_per_minute)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "YuGuard/1.0"
@@ -59,6 +92,8 @@ def make_server(settings: Settings | None = None) -> ThreadingHTTPServer:
             self.send_header("X-Request-Id", self.request_id)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Cache-Control", "no-store")
+            if status == 429:
+                self.send_header("Retry-After", "1")
             if status >= 400:
                 self.send_header("Connection", "close")
                 self.close_connection = True
@@ -95,6 +130,13 @@ def make_server(settings: Settings | None = None) -> ThreadingHTTPServer:
 
         def _prepare(self) -> bool:
             self.request_id = self.headers.get("X-Request-Id") or str(uuid.uuid4())
+            client = str(self.client_address[0]) if self.client_address else "unknown"
+            if not rate_limiter.allow(client):
+                _LOG.warning(json.dumps({"level": "WARN", "event": "rate_limited",
+                                         "request_id": self.request_id, "client": client},
+                                        separators=(",", ":")))
+                self._send(429, {"error": "rate_limited", "request_id": self.request_id})
+                return False
             if not self._auth():
                 self._send(401, {"error": "unauthorized", "request_id": self.request_id})
                 return False
@@ -174,14 +216,80 @@ def make_server(settings: Settings | None = None) -> ThreadingHTTPServer:
         daemon_threads = True
         request_queue_size = 128
 
+        @staticmethod
+        def _drain_request(request) -> None:
+            """Consume a bounded request so closing sends FIN, not RST.
+
+            Windows resets a socket closed with unread inbound data, which can
+            discard an already-written 503 before the client reads it.  Draining
+            the head (and a capped body) keeps the rejection deterministic
+            without letting a slow client stall the accept loop.
+            """
+
+            deadline = time.monotonic() + 0.2
+            data = b""
+            try:
+                while b"\r\n\r\n" not in data and len(data) < 65536:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return
+                    request.settimeout(min(0.05, remaining))
+                    try:
+                        chunk = request.recv(8192)
+                    except OSError:
+                        return
+                    if not chunk:
+                        return
+                    data += chunk
+                head, _, rest = data.partition(b"\r\n\r\n")
+                length = 0
+                for line in head.split(b"\r\n")[1:]:
+                    name, _, value = line.partition(b":")
+                    if name.strip().lower() == b"content-length":
+                        try:
+                            length = int(value.strip())
+                        except ValueError:
+                            length = 0
+                        break
+                remaining_body = min(max(length, 0), 262144) - len(rest)
+                while remaining_body > 0:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return
+                    request.settimeout(min(0.05, remaining))
+                    try:
+                        chunk = request.recv(min(65536, remaining_body))
+                    except OSError:
+                        return
+                    if not chunk:
+                        return
+                    remaining_body -= len(chunk)
+            finally:
+                try:
+                    request.settimeout(1.0)
+                except OSError:
+                    pass
+
         def process_request(self, request, client_address):  # type: ignore[override]
-            # Acquire one worker slot; if the pool is saturated, serve inline
-            # rather than spawning an unbounded number of threads.
-            acquired = worker_slots.acquire(timeout=settings.request_timeout_seconds)
+            # Acquire one worker slot; if the pool is saturated, answer 503 on
+            # the accepted socket and close it without spawning a thread.
+            acquired = worker_slots.acquire(blocking=False)
             if not acquired:
                 _LOG.warning(json.dumps({"level": "WARN", "event": "worker_pool_saturated",
                                          "client": client_address[0]}, separators=(",", ":")))
-                self.shutdown_request(request)
+                body = b'{"error":"server_busy"}\n'
+                try:
+                    self._drain_request(request)
+                    request.sendall(
+                        b"HTTP/1.1 503 Service Unavailable\r\n"
+                        b"Content-Type: application/json; charset=utf-8\r\n"
+                        b"Content-Length: " + str(len(body)).encode("ascii") + b"\r\n"
+                        b"Connection: close\r\n\r\n" + body
+                    )
+                except OSError:
+                    pass
+                finally:
+                    self.close_request(request)
                 return
             try:
                 super().process_request(request, client_address)

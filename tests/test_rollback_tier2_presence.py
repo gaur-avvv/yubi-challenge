@@ -150,7 +150,10 @@ class Tier2Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "trained.json"
             path.write_text(json.dumps(artifact), encoding="utf-8")
-            model = Tier2LinearFallback(path)
+            # This test exercises ranking, not the latency guard; use a
+            # generous budget so a GC pause cannot turn a valid score into a
+            # fail-closed REVIEW on a loaded CI machine.
+            model = Tier2LinearFallback(path, timeout_ms=1000.0)
             scores_by_label: dict[str, list[float]] = {}
             results = []
             for row in eval_module.generate():

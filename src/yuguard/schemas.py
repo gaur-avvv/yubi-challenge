@@ -43,14 +43,29 @@ def _parse_ts(value: Any) -> datetime:
 
 
 def _parse_decimal(value: Any, field_name: str) -> Decimal:
-    if isinstance(value, Decimal):
-        return value
     if isinstance(value, bool) or value is None:
         raise ValidationError(f"{field_name} must be a number, got {value!r}")
     try:
-        return Decimal(str(value))
+        parsed = value if isinstance(value, Decimal) else Decimal(str(value))
     except (InvalidOperation, ValueError) as exc:
         raise ValidationError(f"{field_name} must be a number, got {value!r}") from exc
+    if not parsed.is_finite():
+        raise ValidationError(f"{field_name} must be finite, got {value!r}")
+    if parsed < 0:
+        raise ValidationError(f"{field_name} must be non-negative, got {value!r}")
+    return parsed
+
+
+def _require_nonempty_text(value: Any, field_name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValidationError(f"{field_name} must be a non-empty string")
+    return value
+
+
+def _require_positive_int(value: Any, field_name: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ValidationError(f"{field_name} must be a positive integer, got {value!r}")
+    return value
 
 
 @dataclass(frozen=True)
@@ -168,12 +183,10 @@ class SessionInit:
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> "SessionInit":
-        if not payload.get("call_id"):
-            raise ValidationError("call_id is required")
-        if not payload.get("borrower_id"):
-            raise ValidationError("borrower_id is required")
+        call_id = _require_nonempty_text(payload.get("call_id"), "call_id")
+        borrower_id = _require_nonempty_text(payload.get("borrower_id"), "borrower_id")
         ledger_payload = payload.get("ground_truth_ledger") or payload.get("ledger")
-        if not ledger_payload:
+        if not isinstance(ledger_payload, Mapping):
             raise ValidationError("ground_truth_ledger is required")
         windows = payload.get("no_contact_windows") or ()
         if isinstance(windows, str):
@@ -181,9 +194,10 @@ class SessionInit:
         rpv_matches = payload.get("rpv_matched_factors", payload.get("rpv_matched_identifiers", 0))
         if not isinstance(rpv_matches, int) or isinstance(rpv_matches, bool) or rpv_matches < 0:
             raise ValidationError("rpv_matched_factors must be a non-negative integer")
+        max_attempts = _require_positive_int(payload.get("max_attempts_per_day", 3), "max_attempts_per_day")
         return cls(
-            call_id=str(payload["call_id"]),
-            borrower_id=str(payload["borrower_id"]),
+            call_id=call_id,
+            borrower_id=borrower_id,
             borrower_tz=str(payload.get("borrower_tz", "Asia/Kolkata")),
             started_at=_parse_ts(payload.get("started_at") or datetime.now(timezone.utc).isoformat()),
             ledger=AccountLedger.from_dict(ledger_payload),
@@ -194,7 +208,7 @@ class SessionInit:
             consent_to_record=bool(payload.get("consent_to_record", True)),
             dnd=bool(payload.get("dnd", False)),
             device_loan=bool(payload.get("device_loan", False)),
-            max_attempts_per_day=int(payload.get("max_attempts_per_day", 3)),
+            max_attempts_per_day=max_attempts,
             no_contact_windows=tuple(str(w) for w in windows),
             rpv_matched_factors=rpv_matches,
         )
@@ -218,24 +232,30 @@ class TurnEvent:
         for key in ("event_id", "call_id", "seq", "ts", "speaker", "text"):
             if key not in payload:
                 raise ValidationError(f"event missing field: {key}")
-        speaker = str(payload["speaker"]).lower()
+        event_id = _require_nonempty_text(payload["event_id"], "event_id")
+        call_id = _require_nonempty_text(payload["call_id"], "call_id")
+        text = _require_nonempty_text(payload["text"], "text")
+        speaker = _require_nonempty_text(payload["speaker"], "speaker").lower()
         if speaker not in {"agent", "borrower"}:
             raise ValidationError(f"speaker must be 'agent' or 'borrower', got {speaker!r}")
-        seq = payload["seq"]
-        if not isinstance(seq, int) or isinstance(seq, bool) or seq < 1:
-            raise ValidationError(f"seq must be a positive integer, got {seq!r}")
+        seq = _require_positive_int(payload["seq"], "seq")
         asr_conf = payload.get("asr_conf")
         if asr_conf is not None:
-            asr_conf = float(asr_conf)
-            if not 0.0 <= asr_conf <= 1.0:
+            if isinstance(asr_conf, bool):
+                raise ValidationError("asr_conf must be a number in [0,1], got boolean")
+            try:
+                asr_conf = float(asr_conf)
+            except (TypeError, ValueError) as exc:
+                raise ValidationError(f"asr_conf must be a number in [0,1], got {asr_conf!r}") from exc
+            if asr_conf != asr_conf or not 0.0 <= asr_conf <= 1.0:
                 raise ValidationError(f"asr_conf must be in [0,1], got {asr_conf!r}")
         return cls(
-            event_id=str(payload["event_id"]),
-            call_id=str(payload["call_id"]),
+            event_id=event_id,
+            call_id=call_id,
             seq=seq,
             ts=_parse_ts(payload["ts"]),
             speaker=speaker,
-            text=str(payload["text"]),
+            text=text,
             borrower_id=str(payload.get("borrower_id", "")),
             asr_conf=asr_conf,
         )

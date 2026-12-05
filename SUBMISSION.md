@@ -15,7 +15,7 @@ Debt-recovery voice agents risk harassment, third-party disclosure, off-hour dia
 3. **Tier-2 fallback**: Runs after L1 `ALLOW`; escalates uncertain or unavailable scores to `REVIEW`, never overriding hard L1 decisions. Precedence is `HANDOFF > BLOCK > REVIEW > REDACT`, so a reviewable error never downgrades a block.
 
 ## 3. User Interface Design
-A stdlib `ThreadingHTTPServer` JSON API (`/healthz`, `/readyz`, `/metrics`, `/v1/session/init`, `/v1/session/end`, `/v1/guard/check`, `/v1/audit/verify`) binds to loopback, with optional bearer auth (`hmac.compare_digest`), a bounded worker pool, and `nosniff`/`no-store` headers. Initialize the call first; turns require IDs, sequence, timestamp, speaker, and text:
+A stdlib `ThreadingHTTPServer` JSON API (`/healthz`, `/readyz`, `/metrics`, `/v1/session/init`, `/v1/session/end`, `/v1/guard/check`, `/v1/audit/verify`) binds to loopback, with optional bearer auth (`hmac.compare_digest`), a bounded worker pool, an optional per-IP token bucket, strict input validation, and `nosniff`/`no-store` headers. Initialize the call first; turns require IDs, sequence, timestamp, speaker, and text:
 
 Initialize a session before posting turns. Each turn includes its event/call IDs, sequence, timestamp, speaker, and text. The verdict returns `decision`, `redacted_text`, and `audit_hash`; an ungrounded ₹50,000 claim is rejected.
 
@@ -31,10 +31,10 @@ Initialize a session before posting turns. Each turn includes its event/call IDs
 - **Concurrency & Edge Cases**: Per-borrower/per-call `RLock`s protect attempt caps and replay; call state is bounded by TTL and max-call eviction; malformed inputs, sequence gaps, low ASR confidence, and unavailable Tier-2 fail closed to `REVIEW`.
 
 ## 6. Empirical Benchmarks & Performance Metrics
-- **One-Command Judge (`tools/judge_check.py`)**: policy hash and 15 rules, 73 tests, 240-turn benchmark, Tier-2 held-out evaluation, and a scripted threat/third-party call; prints a JSON summary with `pass: true`.
-- **Test Suite**: `python -m unittest discover -s tests -v` — 73 tests pass, covering invariants, API hardening, audit tampering, adversarial PII, concurrency, and regression scenarios.
-- **Benchmark (`tools/benchmark.py`, 240 turns, Windows/Python 3.12)**: 180.05 turns/sec; p50/p95/p99 2.142/13.541/15.456 ms; 120/120 compliant `ALLOW`, 120/120 risk `BLOCK`; audit valid (height 240, Wilson 95% CI `[0.9842, 1.0]`, zero-miss CP upper 0.0124).
-- **Tier-2 Held-Out Eval (`tools/eval_tier2.py`, generator B, 64 rows, positive = non-ALLOW)**: matrix `[[TN=8, FP=0], [FN=0, TP=56]]`, accuracy/precision/recall/specificity 1.0, ECE 0.460. Weights are fitted on generator A and the intercept calibrated on independent generator C, so the held-out set is never used for fitting or calibration. Tier-2 stays fail-closed: uncertain, unavailable, or timed-out scores escalate to `REVIEW`. Synthetic results on 8 distinct held-out utterances, not production validation.
+- **One-Command Judge (`tools/judge_check.py`)**: policy hash and 15 rules, 85 tests, 240-turn benchmark, Tier-2 held-out evaluation, and a scripted threat/third-party call; prints a JSON summary with `pass: true`.
+- **Test Suite**: `python -m unittest discover -s tests -v` — 85 tests pass, covering invariants, API hardening, audit migration and 10k-row scale, schema validation, adversarial PII, concurrency, and regression scenarios.
+- **Benchmark (`tools/benchmark.py`, 240 turns, Windows/Python 3.12)**: 353.21 turns/sec; p50/p95/p99 1.092/2.313/7.615 ms; 120/120 compliant `ALLOW`, 120/120 risk `BLOCK`; audit valid (height 240, Wilson 95% CI `[0.9842, 1.0]`, zero-miss CP upper 0.0124).
+- **Tier-2 Held-Out Eval (`tools/eval_tier2.py`, generator B, 64 rows, positive = non-ALLOW)**: matrix `[[TN=8, FP=0], [FN=0, TP=56]]`, accuracy/precision/recall/specificity 1.0, ECE 0.445. Weights are fitted on generator A and the intercept calibrated on independent generator C, so the held-out set is never used for fitting or calibration. Tier-2 stays fail-closed: uncertain, unavailable, or timed-out scores escalate to `REVIEW`. Synthetic results on 8 distinct held-out utterances, not production validation.
 
 ## 7. Trade-Off Analysis & Scalability Limits
 - **Trade-offs**: Stdlib-only runtime eliminates dependency drift and pickle risk at the cost of single-process throughput; strict sequencing avoids buffering complexity; the local audit anchor cannot prove the chain tail was not truncated (production needs signed head hashes in WORM storage).

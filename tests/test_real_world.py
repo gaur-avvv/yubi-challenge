@@ -269,13 +269,49 @@ class RealWorldPiiAndNormalizerTests(unittest.TestCase):
     def test_identifier_numbers_are_not_amounts(self) -> None:
         self.assertEqual(extract_amounts("The year is 2026 and account number is 12345."), [])
 
+    def test_account_number_requires_context(self) -> None:
+        masker = PiiMasker()
+        _, bare = masker.mask("Reference 123456789 was generated today.")
+        self.assertFalse(any(f.kind == "account" for f in bare))
+        _, contextual = masker.mask("My account number is 123456789.")
+        self.assertTrue(any(f.kind == "account" for f in contextual))
+
+    def test_raw_identifiers_never_in_audit_rows(self) -> None:
+        pipeline = GuardPipeline(load_policy(ROOT / "config" / "policy.toml"))
+        try:
+            pipeline.init_session(_session("rw-pii", "rw-pii-b"))
+            result = pipeline.check({
+                "event_id": "rw-pii-e1", "call_id": "rw-pii", "seq": 1,
+                "ts": "2026-12-06T12:01:00+05:30", "speaker": "borrower",
+                "text": "Call 9876543210, PAN abcpe1234f, IFSC HDFC0001234, account number 123456789.",
+            })
+            rows = str(pipeline.audit.rows())
+            for raw in ("9876543210", "abcpe1234f", "HDFC0001234", "123456789"):
+                self.assertNotIn(raw, result["redacted_text"].lower())
+                self.assertNotIn(raw, rows.lower())
+        finally:
+            pipeline.close()
+
     def test_spoken_fractional_and_short_scale_amounts(self) -> None:
-        self.assertIn("150000", normalize_text("one point five lakh").text)
-        self.assertIn("150000", normalize_text("dedh lakh").text)
-        self.assertIn("175000", normalize_text("paune do lakh").text)
-        self.assertIn("18500", normalize_text("18.5k").text)
-        self.assertIn("50000", normalize_text("50k").text)
-        self.assertIn("105", normalize_text("one hundred and five").text)
+        cases = {
+            "one point five lakh": "150000",
+            "dedh lakh": "150000",
+            "sava lakh": "125000",
+            "sava do lakh": "225000",
+            "paune do lakh": "175000",
+            "paune sau": "75",
+            "one hundred and five": "105",
+            "one lakh and fifty thousand": "150000",
+            "18.5k": "18500",
+            "50k": "50000",
+            "1.5L": "150000",
+            "2cr": "20000000",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                once = normalize_text(source).text.strip()
+                self.assertEqual(once, expected)
+                self.assertEqual(normalize_text(once).text.strip(), expected)
 
     def test_audit_health_is_o1(self) -> None:
         ledger = AuditLedger()

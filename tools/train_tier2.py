@@ -75,7 +75,7 @@ def load_calibration_rows() -> list[dict[str, Any]]:
 
 
 def train(rows: list[dict[str, Any]], max_features: int = MAX_VOCABULARY,
-          epochs: int = 500, learning_rate: float = 0.8, l2: float = 0.005) -> dict[str, Any]:
+          epochs: int = 700, learning_rate: float = 0.8, l2: float = 0.004) -> dict[str, Any]:
     documents = [_char_counts(str(row["text"])) for row in rows]
     document_frequency: Counter[str] = Counter()
     for counts in documents:
@@ -202,7 +202,7 @@ def main() -> None:
     encoded = json.dumps(artifact, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
     if len(encoded.encode("utf-8")) > 300_000:
         raise ValueError("exported model exceeds 300 KB")
-    output.write_text(encoded, encoding="utf-8")
+    output.write_text(encoded, encoding="utf-8", newline="\n")
     print(f"wrote {output.relative_to(ROOT)} ({len(encoded.encode('utf-8'))} bytes; "
           f"sha256 {artifact['model_hash']}; bias shift {shift:.4f})")
 

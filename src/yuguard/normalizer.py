@@ -158,16 +158,22 @@ _DEVANAGARI_DIGITS = {chr(0x0966 + i): str(i) for i in range(10)}
 _TOKEN_RE = re.compile(r"[^\W\d_]+|\d+(?:[.,]\d+)*|\s+|[^\s\w]", re.UNICODE)
 _NUMERIC_LITERAL_RE = re.compile(r"^\d+(?:\.\d+)?$")
 
-_FRACTION_WORDS: dict[str, Decimal] = {
-    "dedh": Decimal("1.5"),
-    "dhai": Decimal("2.5"),
-    "sava": Decimal("1.25"),
-    "saava": Decimal("1.25"),
-    "sadhe": Decimal("0.5"),
-    "saadhe": Decimal("0.5"),
-    "paune": Decimal("-0.25"),
-    "aadha": Decimal("0.5"),
-    "half": Decimal("0.5"),
+#: Hinglish fraction words and how they combine with a following multiplier or
+#: quantity.  ``absolute`` replaces the quantity ("dedh lakh" = 1.5 lakh);
+#: ``plus``/``minus`` adjust the quantity, defaulting to one when no quantity
+#: is spoken ("sava lakh" = 1.25 lakh, "paune sau" = 75).
+_FRACTION_WORDS: dict[str, tuple[str, Decimal]] = {
+    "dedh": ("absolute", Decimal("1.5")),
+    "dedha": ("absolute", Decimal("1.5")),
+    "dhai": ("absolute", Decimal("2.5")),
+    "sava": ("plus", Decimal("0.25")),
+    "saava": ("plus", Decimal("0.25")),
+    "sawa": ("plus", Decimal("0.25")),
+    "sadhe": ("plus", Decimal("0.5")),
+    "saadhe": ("plus", Decimal("0.5")),
+    "paune": ("minus", Decimal("0.25")),
+    "aadha": ("absolute", Decimal("0.5")),
+    "half": ("absolute", Decimal("0.5")),
 }
 
 _SHORT_SCALE_RE = re.compile(
@@ -333,7 +339,7 @@ def _normalize_short_scales_and_fractions(text: str, notes: list[str]) -> str:
 
     # Handle Hinglish fraction phrases like "dedh lakh", "paune do lakh", "sava do lakh", "paune sau"
     frac_pattern = re.compile(
-        r"\b(dedh|dhai|sava|saava|sadhe|saadhe|paune|aadha)\s+"
+        r"\b(dedh|dedha|dhai|sava|saava|sawa|sadhe|saadhe|paune|aadha)\s+"
         r"(?:(ek|do|teen|char|paanch|one|two|three|four|five)\s+)?"
         r"(sau|hazaar|hajar|thousand|lakh|lakhs|lac|lacs|crore|crores)\b",
         re.IGNORECASE,
@@ -344,12 +350,13 @@ def _normalize_short_scales_and_fractions(text: str, notes: list[str]) -> str:
         num_word = (match.group(2) or "").lower()
         mult_word = match.group(3).lower()
         mult = Decimal(MULTIPLIERS[mult_word])
-        frac = _FRACTION_WORDS[frac_word]
-        if num_word:
-            base = Decimal(_ALL_UNITS[num_word])
-            qty = base + frac
-        else:
+        mode, frac = _FRACTION_WORDS[frac_word]
+        if mode == "absolute":
             qty = frac
+        else:
+            # "sava do lakh" = 2 + 0.25 lakh; "paune sau" = 1 - 0.25 hundred.
+            base = Decimal(_ALL_UNITS[num_word]) if num_word else Decimal(1)
+            qty = base + frac if mode == "plus" else base - frac
         scaled = _scale_decimal(str(qty), mult)
         notes.append(f"fraction:{match.group(0)}->{scaled}")
         return scaled

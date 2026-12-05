@@ -5,7 +5,7 @@ import threading
 import time as _timer
 from pathlib import Path
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, time
 from typing import Any, Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -42,7 +42,8 @@ class GuardPipeline:
                  borrower_state: BorrowerStateStore | None = None, pii_salt: str = "yuguard-local-salt-v1",
                  tier2: Tier2LinearFallback | None = None,
                  max_calls: int = 10000, call_ttl_seconds: float = 3600.0,
-                 asr_min_conf: float = 0.35, tier2_enabled: bool = True) -> None:
+                 asr_min_conf: float = 0.35, tier2_enabled: bool = True,
+                 model_path: str | Path | None = None) -> None:
         self.policy = policy
         self.monitor = MonitorEngine(policy)
         self.audit = ledger or AuditLedger()
@@ -53,8 +54,10 @@ class GuardPipeline:
         self._calls_lock = threading.RLock()
         self._borrower_locks: dict[str, threading.RLock] = {}
         self._pii = PiiMasker(salt=pii_salt)
-        model_path = Path(__file__).resolve().parents[2] / "models" / "tier2_linear.json"
-        self.tier2 = tier2 or Tier2LinearFallback(model_path)
+        selected_model = Path(model_path) if model_path is not None else (
+            Path(__file__).resolve().parents[2] / "models" / "tier2_linear.json"
+        )
+        self.tier2 = tier2 or Tier2LinearFallback(selected_model)
         self._max_calls = max_calls
         self._call_ttl_seconds = call_ttl_seconds
         self._asr_min_conf = asr_min_conf
@@ -79,6 +82,11 @@ class GuardPipeline:
 
     def init_session(self, payload: Mapping[str, Any] | SessionInit) -> dict[str, Any]:
         init = payload if isinstance(payload, SessionInit) else SessionInit.from_dict(payload)
+        # A caller may tighten the per-borrower cap but can never raise the
+        # policy ceiling, which is the authoritative compliance limit.
+        policy_cap = int(self.policy.settings.get("max_attempts_per_day", init.max_attempts_per_day))
+        if init.max_attempts_per_day > policy_cap:
+            init = replace(init, max_attempts_per_day=policy_cap)
         with self._calls_lock:
             if init.call_id in self._calls:
                 current = self._calls[init.call_id]
@@ -118,7 +126,10 @@ class GuardPipeline:
             })
             window_denied = any(v.invariant_id == "INV-01" for v in gate_violations)
             avoid_denied = any("avoid-time" in v.reason for v in gate_violations)
-            attempts_denied = any(v.invariant_id == "INV-11" for v in gate_violations)
+            attempts_denied = (
+                any(v.invariant_id == "INV-11" for v in gate_violations)
+                or attempts + 1 > init.max_attempts_per_day
+            )
             dnd = init.dnd or bool(state.get("dnd", False))
             grievance_frozen = bool(state.get("grievance_lodged", False))
             allowed = not window_denied and not attempts_denied and not dnd and not grievance_frozen and not gate_violations

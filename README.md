@@ -42,7 +42,7 @@ docker compose up --build
 1. **Pre-dial gate (`POST /v1/session/init`)**: Validates `SessionInit`, checks borrower-local contact hours (`INV-01`), daily attempt caps (`INV-11`), durable do-not-call and grievance-freeze state, and records trusted `rpv_matched_factors >= 2`.
 2. **Turn guard (`POST /v1/guard/check`)**: Enforces strict sequence ordering (`INV-14`), normalizes Unicode/spoken numbers, masks PII (`INV-13`), extracts `Decimal` amounts and checks agent-stated figures against the ledger (`INV-08`), evaluates 15 provenance-tagged policy invariants, and advances the monotonic call FSM. Decision precedence is `HANDOFF > BLOCK > REVIEW > REDACT`, so a reviewable error can never downgrade a block.
 3. **Advisory Tier-2 fallback**: Runs only after L1 `ALLOW` on `redacted_text` using `models/tier2_linear.json` (char 3–5-gram TF-IDF + L2 logistic); escalates high/uncertain/unavailable/timed-out scores to `REVIEW` without overriding hard L1 decisions.
-4. **Tamper-evident audit**: Appends canonical JSON rows with `policy_hash`, `model_hash`, SHA-256 chain links, and hourly Merkle roots to SQLite WAL. `/metrics` and `/readyz` are O(1); full chain verification stays on `/v1/audit/verify`.
+4. **Tamper-evident audit**: Appends canonical JSON rows with `policy_hash`, `model_hash`, SHA-256 chain links, and hourly Merkle roots to SQLite WAL. Roots are maintained incrementally (O(log n) per append), legacy rows are migrated from their timestamp, `/metrics` and `/readyz` are O(1), and full chain verification stays on `/v1/audit/verify`.
 
 Facts are scoped by speaker: disclosure facts come only from the agent, and `grievance_lodged`, `hardship_flagged`, and `opt_out` come only from the borrower's own intent. Ledger grounding is agent-only, so a borrower counter-offer is never blocked as a false debt claim.
 
@@ -79,7 +79,7 @@ Or using `PYTHONPATH`:
 - **Windows PowerShell**: `$env:PYTHONPATH="src"; python -m yuguard.cli serve`
 - **Windows CMD**: `set PYTHONPATH=src` then `python -m yuguard.cli serve`
 
-Default binding is loopback (`127.0.0.1:8000`). Set `YUGUARD_API_KEY` to enable bearer-token checks on `/v1/*`; set `YUGUARD_LEDGER` to choose the SQLite ledger path. CORS is disabled unless an origin is explicitly allow-listed. The currently implemented routes are `/healthz`, `/readyz`, `/metrics`, `/v1/session/init`, `/v1/guard/check`, `/v1/audit/verify`, and `/v1/metrics`.
+Default binding is loopback (`127.0.0.1:8000`). Set `YUGUARD_API_KEY` to enable bearer-token checks on `/v1/*`; set `YUGUARD_LEDGER` to choose the SQLite ledger path. The worker pool is bounded by `YUGUARD_MAX_WORKERS` (default 64, saturated requests get `503`), and `YUGUARD_RATE_LIMIT_PER_MINUTE` enables an optional per-IP token bucket (default 6000; set `0` to disable). CORS is disabled unless an origin is explicitly allow-listed. The currently implemented routes are `/healthz`, `/readyz`, `/metrics`, `/v1/session/init`, `/v1/session/end`, `/v1/guard/check`, `/v1/audit/verify`, and `/v1/metrics`.
 
 Quick API check (works with `curl` on Linux/macOS/Windows):
 
@@ -94,7 +94,7 @@ curl http://127.0.0.1:8000/v1/audit/verify
 
 - Policy rules carry provenance (`rbi_sourced`, `lender_policy`, or `engineering`); policy compilation rejects missing or malformed provenance.
 - Amount extraction uses `Decimal`; statements are checked against ledger values with a ₹1 tolerance.
-- PII masking precedes classification output and audit persistence. Tests generate checksum-valid synthetic Aadhaar values.
+- PII masking precedes classification output and audit persistence. Aadhaar, cards, phones, PAN, IFSC and context-bound account numbers are masked; tests use synthetic identifiers only.
 - Call-local facts and borrower-level daily attempt counts are tracked. Contact windows use borrower-local time and the policy default is 08:00–19:00.
 - Monitor errors and invalid event ordering fail closed to `REVIEW`.
 - SQLite audit rows are chained with SHA-256; verification checks sequence, previous hashes and hourly Merkle roots.

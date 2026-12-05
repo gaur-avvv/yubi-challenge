@@ -73,6 +73,9 @@ class Settings:
     tier2_enabled: bool = field(default_factory=lambda: _flag("YUGUARD_TIER2_ENABLED", True))
     max_workers: int = field(default_factory=lambda: int(os.environ.get("YUGUARD_MAX_WORKERS", "64")))
     request_timeout_seconds: float = field(default_factory=lambda: float(os.environ.get("YUGUARD_REQUEST_TIMEOUT", "10")))
+    # Per-IP requests per minute; <= 0 disables the limiter.  The default is
+    # deliberately high so ordinary test and demo traffic is never throttled.
+    rate_limit_per_minute: int = field(default_factory=lambda: int(os.environ.get("YUGUARD_RATE_LIMIT_PER_MINUTE", "6000")))
 
     @property
     def tamper_demo_enabled(self) -> bool:

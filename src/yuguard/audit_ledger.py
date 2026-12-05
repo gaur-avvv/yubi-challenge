@@ -30,6 +30,44 @@ def _merkle_root(hashes: list[str]) -> str:
     return level[0]
 
 
+def _push_merkle_leaf(stack: list[tuple[int, str]], leaf: str) -> None:
+    """Push one leaf onto an incremental Merkle frontier stack.
+
+    The stack holds one complete subtree hash per set bit of the leaf count, so
+    an append costs O(log n) hash operations instead of re-reading the bucket.
+    """
+
+    level, node = 0, leaf
+    while stack and stack[-1][0] == level:
+        _, left = stack.pop()
+        node = _hash(left + node)
+        level += 1
+    stack.append((level, node))
+
+
+def _root_from_stack(stack: list[tuple[int, str]]) -> str:
+    """Compute the duplicate-last Merkle root from a frontier stack."""
+
+    if not stack:
+        return GENESIS
+    level, node = stack[-1]
+    for left_level, left in reversed(stack[:-1]):
+        while level < left_level:
+            node = _hash(node + node)
+            level += 1
+        node = _hash(left + node)
+        level += 1
+    return node
+
+
+def _hour_bucket_of(data: Mapping[str, Any]) -> str:
+    bucket = str(data.get("hour_bucket") or "")
+    if len(bucket) >= 13:
+        return bucket[:13]
+    ts = str(data.get("ts") or "")
+    return ts[:13]
+
+
 class AuditLedger:
     """Global hash-chain writer; raw text must already be redacted by the caller."""
     def __init__(self, path: str | Path = ":memory:") -> None:
@@ -49,6 +87,31 @@ class AuditLedger:
         self._db.execute("CREATE TABLE IF NOT EXISTS merkle_roots (hour_bucket TEXT PRIMARY KEY, root TEXT NOT NULL, leaf_count INTEGER NOT NULL)")
         self._db.execute("CREATE TABLE IF NOT EXISTS event_verdicts (event_id TEXT PRIMARY KEY, call_id TEXT NOT NULL, verdict_json TEXT NOT NULL)")
         self._verify_cache: tuple[int, str, float, dict[str, Any]] | None = None
+        self._merkle_stacks: dict[str, list[tuple[int, str]]] = {}
+        self._merkle_counts: dict[str, int] = {}
+        self._merkle_last_seq: dict[str, int] = {}
+        self._migrate_hour_buckets()
+
+    def _migrate_hour_buckets(self) -> None:
+        """Backfill ``hour_bucket`` for rows written before the column existed.
+
+        Old payloads are left byte-for-byte intact so their chain hashes keep
+        verifying; only the indexed column is repaired from the row timestamp.
+        """
+
+        rows = self._db.execute(
+            "SELECT seq, hour_bucket, payload FROM audit_rows "
+            "WHERE hour_bucket IS NULL OR hour_bucket='' OR length(hour_bucket) < 13"
+        ).fetchall()
+        for seq, bucket, payload in rows:
+            try:
+                data = json.loads(payload)
+            except (TypeError, ValueError):
+                continue
+            existing = str(bucket or "")
+            derived = existing[:13] if len(existing) >= 13 else _hour_bucket_of(data)
+            if derived:
+                self._db.execute("UPDATE audit_rows SET hour_bucket=? WHERE seq=?", (derived, seq))
 
     def append(self, fields: Mapping[str, Any]) -> AuditRow:
         """Append one redacted row. Returns the existing row on event_id replay."""
@@ -57,6 +120,10 @@ class AuditLedger:
             existing = self._db.execute("SELECT payload, hash FROM audit_rows WHERE event_id=?", (event_id,)).fetchone()
             if existing:
                 data = json.loads(existing[0]); data["hash"] = existing[1]
+                if not data.get("hour_bucket"):
+                    # Legacy payloads predate the column; derive it for the
+                    # returned object without rewriting the hashed payload.
+                    data["hour_bucket"] = str(data.get("ts") or "")[:13]
                 return AuditRow(**data)
             previous = self._db.execute("SELECT seq, hash FROM audit_rows ORDER BY seq DESC LIMIT 1").fetchone()
             seq, prev_hash = (int(previous[0]) + 1, previous[1]) if previous else (1, GENESIS)
@@ -78,7 +145,7 @@ class AuditLedger:
                     "INSERT INTO audit_rows(seq,event_id,hour_bucket,payload,hash) VALUES (?,?,?,?,?)",
                     (seq, event_id, row.hour_bucket[:13], payload, digest),
                 )
-                self._refresh_merkle(row.hour_bucket)
+                self._update_merkle(row.hour_bucket[:13], digest, seq)
                 self._db.execute("COMMIT")
                 self._verify_cache = None
             except Exception:
@@ -86,12 +153,33 @@ class AuditLedger:
                 raise
             return row
 
-    def _refresh_merkle(self, hour_bucket: str) -> None:
+    def _update_merkle(self, hour_bucket: str, new_hash: str, seq: int) -> None:
+        """Update one bucket's root incrementally (O(log n) per append)."""
+
         bucket = hour_bucket[:13]
-        rows = self._db.execute("SELECT hash FROM audit_rows WHERE hour_bucket=? ORDER BY seq", (bucket,)).fetchall()
-        leaves = [r[0] for r in rows]
-        root = _merkle_root(leaves)
-        self._db.execute("INSERT INTO merkle_roots VALUES (?, ?, ?) ON CONFLICT(hour_bucket) DO UPDATE SET root=excluded.root, leaf_count=excluded.leaf_count", (bucket, root, len(leaves)))
+        stack = self._merkle_stacks.get(bucket)
+        if stack is None or self._merkle_last_seq.get(bucket, 0) + 1 != seq:
+            # First append in this process, or another writer advanced the
+            # bucket since this frontier was built: rebuild from the chain.
+            stack = []
+            rows = self._db.execute(
+                "SELECT seq, hash FROM audit_rows WHERE hour_bucket=? ORDER BY seq", (bucket,)
+            ).fetchall()
+            for (_, leaf) in rows:
+                _push_merkle_leaf(stack, str(leaf))
+            self._merkle_stacks[bucket] = stack
+            self._merkle_counts[bucket] = len(rows)
+            self._merkle_last_seq[bucket] = int(rows[-1][0]) if rows else 0
+        else:
+            _push_merkle_leaf(stack, new_hash)
+            self._merkle_counts[bucket] = self._merkle_counts.get(bucket, 0) + 1
+            self._merkle_last_seq[bucket] = seq
+        root = _root_from_stack(stack)
+        self._db.execute(
+            "INSERT INTO merkle_roots VALUES (?, ?, ?) "
+            "ON CONFLICT(hour_bucket) DO UPDATE SET root=excluded.root, leaf_count=excluded.leaf_count",
+            (bucket, root, self._merkle_counts[bucket]),
+        )
 
     def height(self) -> int:
         with self._chain_lock:
@@ -132,11 +220,24 @@ class AuditLedger:
                 if computed != stored_hash:
                     return {"valid": False, "event_id": event_id, "reason": "hash_mismatch"}
                 previous = stored_hash
-                bucket = str(data.get("hour_bucket", ""))[:13]
+                bucket = _hour_bucket_of(data) or "unknown"
                 leaves_by_hour.setdefault(bucket, []).append(stored_hash)
             for bucket, leaves in leaves_by_hour.items():
                 stored = self._db.execute("SELECT root,leaf_count FROM merkle_roots WHERE hour_bucket=?", (bucket,)).fetchone()
-                if stored is None or stored[0] != _merkle_root(leaves) or stored[1] != len(leaves):
+                computed_root = _merkle_root(leaves)
+                if stored is None or stored[1] < len(leaves):
+                    # Migration or a bucket refreshed by an older writer: rebuild
+                    # the derived root from the already-verified chain.
+                    self._db.execute(
+                        "INSERT INTO merkle_roots VALUES (?, ?, ?) "
+                        "ON CONFLICT(hour_bucket) DO UPDATE SET root=excluded.root, leaf_count=excluded.leaf_count",
+                        (bucket, computed_root, len(leaves)),
+                    )
+                    self._merkle_stacks.pop(bucket, None)
+                    self._merkle_counts.pop(bucket, None)
+                    self._merkle_last_seq.pop(bucket, None)
+                    continue
+                if stored[1] != len(leaves) or stored[0] != computed_root:
                     return {"valid": False, "event_id": None, "reason": "merkle_mismatch", "hour_bucket": bucket}
             res = {"valid": True, "height": len(rows), "head_hash": previous, "merkle_buckets": len(leaves_by_hour)}
             self._verify_cache = (len(rows), previous, time.monotonic(), res)

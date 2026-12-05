@@ -85,12 +85,38 @@ class ApiHardeningTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_per_ip_rate_limit_returns_429(self) -> None:
+        connection, host, port = self._serve(rate_limit_per_minute=1)
+        try:
+            connection.request("GET", "/healthz")
+            first = connection.getresponse()
+            first.read()
+            self.assertEqual(first.status, 200)
+            connection.request("GET", "/healthz")
+            second = connection.getresponse()
+            second.read()
+            self.assertEqual(second.status, 429)
+            self.assertEqual(second.getheader("Retry-After"), "1")
+        finally:
+            connection.close()
+
+    def test_saturated_worker_pool_returns_503(self) -> None:
+        connection, host, port = self._serve(max_workers=0, request_timeout_seconds=0.05)
+        try:
+            connection.request("GET", "/healthz")
+            response = connection.getresponse()
+            body = json.loads(response.read())
+            self.assertEqual(response.status, 503)
+            self.assertEqual(body["error"], "server_busy")
+        finally:
+            connection.close()
+
 
 class AuditScaleTests(unittest.TestCase):
     def test_height_and_head_hash_are_cheap_at_scale(self) -> None:
         ledger = AuditLedger()
         try:
-            for index in range(2000):
+            for index in range(10_000):
                 ledger.append({
                     "event_id": f"scale-{index}",
                     "ts": "2026-12-06T12:00:00+05:30",
@@ -101,7 +127,7 @@ class AuditScaleTests(unittest.TestCase):
             height = ledger.height()
             head = ledger.head_hash()
             elapsed = time.perf_counter() - started
-            self.assertEqual(height, 2000)
+            self.assertEqual(height, 10_000)
             self.assertEqual(len(head), 64)
             self.assertLess(elapsed, 1.0)
             self.assertTrue(ledger.verify()["valid"])
