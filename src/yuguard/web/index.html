@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#173a32">
+  <title>YuGuard Console</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: #f2f5f2;
+      --surface: #ffffff;
+      --ink: #18332c;
+      --muted: #65766f;
+      --line: #d9e2dc;
+      --pine: #173a32;
+      --pine-2: #245a4c;
+      --mint: #dcefe6;
+      --green: #19734e;
+      --amber: #9a6700;
+      --amber-bg: #fff1cc;
+      --red: #a33131;
+      --red-bg: #fce6e3;
+      --focus: #2a7c66;
+      --radius: 10px;
+      font-family: "Segoe UI", Inter, ui-sans-serif, system-ui, sans-serif;
+      color: var(--ink);
+      background: var(--canvas);
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; min-width: 320px; background: var(--canvas); }
+    button, input, select, textarea { font: inherit; }
+    button { cursor: pointer; }
+    :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+    .masthead { background: var(--pine); color: #f2f7f3; padding: 20px max(24px, calc((100vw - 1320px) / 2)); }
+    .masthead-inner { display: flex; justify-content: space-between; align-items: center; gap: 20px; max-width: 1320px; margin: auto; }
+    .brand { display: flex; align-items: center; gap: 13px; }
+    .mark { width: 37px; height: 37px; border: 1px solid #86b8a3; border-radius: 9px; display: grid; place-items: center; color: #bde4cf; font-weight: 800; font-size: 19px; }
+    .brand-name { font-size: 17px; font-weight: 720; letter-spacing: -.02em; }
+    .brand-sub { color: #b5c9bf; font-size: 12px; margin-top: 2px; }
+    .masthead-tools { display: flex; align-items: center; gap: 18px; }
+    .demo-tag { border: 1px solid #6f9183; color: #d2e5da; border-radius: 5px; padding: 6px 9px; font-size: 11px; }
+    .health { display: inline-flex; align-items: center; gap: 8px; color: #d8e8df; font-size: 13px; }
+    .health-dot { width: 8px; height: 8px; border-radius: 50%; background: #e4ae3a; box-shadow: 0 0 0 3px #ffffff18; }
+    .health[data-state="ready"] .health-dot { background: #72d29a; }
+    .health[data-state="error"] .health-dot { background: #fa8a7e; }
+    main { max-width: 1320px; margin: 0 auto; padding: 34px 24px 56px; }
+    .intro { display: flex; justify-content: space-between; align-items: end; gap: 24px; margin-bottom: 25px; }
+    h1 { margin: 0; font-size: clamp(27px, 3vw, 36px); letter-spacing: -.04em; line-height: 1.12; font-weight: 680; }
+    .intro p { color: var(--muted); margin: 9px 0 0; max-width: 570px; font-size: 14px; line-height: 1.55; }
+    .api-key { display: flex; align-items: end; gap: 8px; width: min(410px, 44%); }
+    .api-key label { flex: 1; }
+    .console-grid { display: grid; grid-template-columns: minmax(0, 1.03fr) minmax(360px, .97fr); gap: 18px; align-items: start; }
+    .column { display: grid; gap: 18px; }
+    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+    .panel-head { padding: 18px 20px 15px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+    .panel-title { margin: 0; font-size: 16px; font-weight: 680; letter-spacing: -.015em; }
+    .panel-desc { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+    .panel-body { padding: 20px; }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px 13px; }
+    .field { display: grid; gap: 6px; min-width: 0; }
+    .field.full { grid-column: 1 / -1; }
+    label { color: #43574f; font-size: 12px; font-weight: 650; }
+    input, select, textarea { width: 100%; border: 1px solid #cbd7d0; border-radius: 6px; padding: 10px 11px; color: var(--ink); background: #fff; font-size: 14px; }
+    input:focus, select:focus, textarea:focus { border-color: var(--focus); outline: 2px solid #2a7c6629; }
+    input::placeholder, textarea::placeholder { color: #91a098; }
+    textarea { min-height: 112px; resize: vertical; line-height: 1.45; }
+    .hint { color: var(--muted); font-size: 11px; line-height: 1.4; }
+    .section-label { grid-column: 1 / -1; padding-top: 2px; color: #667970; font-size: 11px; font-weight: 730; letter-spacing: .06em; text-transform: uppercase; }
+    .actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 18px; }
+    .button { border: 1px solid transparent; border-radius: 6px; padding: 10px 14px; font-weight: 650; font-size: 13px; transition: background-color .14s ease, border-color .14s ease; }
+    .button-primary { background: var(--pine); color: #fff; }
+    .button-primary:hover { background: var(--pine-2); }
+    .button-secondary { background: #fff; border-color: #bdccc3; color: var(--ink); }
+    .button-secondary:hover { background: #f3f7f4; }
+    .button:disabled { opacity: .48; cursor: not-allowed; }
+    .session-strip { background: #f3f7f4; padding: 11px 20px; display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
+    .session-value { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; color: #35584b; }
+    .state-pill { border-radius: 99px; background: #e8eee9; color: #5c6d63; padding: 5px 9px; white-space: nowrap; font-size: 11px; font-weight: 700; }
+    .state-pill.active { background: var(--mint); color: var(--green); }
+    .alert { margin: 0 0 15px; padding: 11px 12px; border-radius: 6px; font-size: 12px; line-height: 1.45; }
+    .alert.demo { background: #fff6df; border: 1px solid #f0d797; color: #654d13; }
+    .alert.error { background: var(--red-bg); color: var(--red); }
+    .alert.ok { background: var(--mint); color: #155e41; }
+    .result-empty { min-height: 260px; display: grid; place-items: center; text-align: center; padding: 28px; color: var(--muted); }
+    .result-empty strong { display: block; color: var(--ink); margin-bottom: 7px; font-size: 14px; }
+    .result { display: none; }
+    .result.visible { display: block; }
+    .decision { display: flex; justify-content: space-between; align-items: center; gap: 18px; padding: 18px 20px; background: #f5f8f6; border-bottom: 1px solid var(--line); }
+    .decision-label { color: var(--muted); font-size: 11px; margin-bottom: 5px; }
+    .decision-value { font-size: 26px; font-weight: 760; letter-spacing: -.04em; }
+    .decision-mark { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; font-size: 19px; font-weight: 800; background: #e6eee9; color: #687a70; }
+    .result[data-decision="ALLOW"] .decision-mark, .result[data-decision="REDACT"] .decision-mark { color: var(--green); background: var(--mint); }
+    .result[data-decision="REVIEW"] .decision-mark { color: var(--amber); background: var(--amber-bg); }
+    .result[data-decision="BLOCK"] .decision-mark, .result[data-decision="HANDOFF"] .decision-mark { color: var(--red); background: var(--red-bg); }
+    .result-content { padding: 18px 20px 20px; }
+    .result-block + .result-block { margin-top: 17px; }
+    .result-block h3 { font-size: 12px; margin: 0 0 7px; color: #62736a; }
+    .redacted { margin: 0; padding: 12px; background: #f4f7f5; border: 1px solid #e3eae5; border-radius: 6px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+    .meta-item { padding: 10px 11px; background: #f5f8f6; border-radius: 6px; min-width: 0; }
+    .meta-key { color: var(--muted); font-size: 10px; }
+    .meta-value { color: var(--ink); margin-top: 4px; font-size: 12px; overflow-wrap: anywhere; }
+    .violations { margin: 0; padding-left: 17px; color: var(--red); font-size: 12px; line-height: 1.5; }
+    .footer { margin-top: 20px; display: flex; justify-content: space-between; gap: 14px; align-items: center; color: var(--muted); font-size: 11px; }
+    .footer a { color: #315c4d; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+    @media (max-width: 850px) { .console-grid { grid-template-columns: 1fr; } .api-key { width: min(360px, 50%); } }
+    @media (max-width: 600px) {
+      .masthead { padding: 14px 16px; }
+      .masthead-inner { align-items: flex-start; }
+      .masthead-tools { align-items: flex-end; flex-direction: column; gap: 8px; }
+      .demo-tag { display: none; }
+      main { padding: 24px 14px 40px; }
+      .intro { align-items: stretch; flex-direction: column; gap: 15px; }
+      .api-key { width: 100%; }
+      .panel-head, .panel-body { padding-left: 15px; padding-right: 15px; }
+      .form-grid { grid-template-columns: 1fr; }
+      .field.full, .section-label { grid-column: auto; }
+      .session-strip { padding: 10px 15px; align-items: flex-start; flex-direction: column; }
+      .footer { align-items: flex-start; flex-direction: column; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
+  </style>
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="brand">
+        <div class="mark" aria-hidden="true">Y</div>
+        <div><div class="brand-name">YuGuard</div><div class="brand-sub">Safety operations console</div></div>
+      </div>
+      <div class="masthead-tools">
+        <span class="demo-tag">LOCAL DEMO · SYNTHETIC DATA ONLY</span>
+        <span id="health" class="health" data-state="checking" role="status"><span class="health-dot" aria-hidden="true"></span><span id="health-text">Checking API</span></span>
+      </div>
+    </div>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="page-title">
+      <div>
+        <h1 id="page-title">Guard a recovery conversation.</h1>
+        <p>Start a demo session, submit each speaker turn, and inspect the guard decision before any response proceeds.</p>
+      </div>
+      <div class="api-key">
+        <div class="field"><label for="api-key">API key <span class="hint">(kept in page memory only)</span></label><input id="api-key" type="password" autocomplete="off" spellcheck="false" placeholder="Local demo key: 123456"></div>
+        <button id="connect" class="button button-secondary" type="button">Check API</button>
+      </div>
+    </section>
+    <p class="alert demo">Demo only. Use synthetic borrower data. The demo session form marks right-party verification as simulated; do not connect this UI to live customer calls.</p>
+    <div id="notice" class="sr-only" role="status" aria-live="polite"></div>
+    <div class="console-grid">
+      <div class="column">
+        <section class="panel" aria-labelledby="session-title">
+          <div class="panel-head"><div><h2 class="panel-title" id="session-title">Session setup</h2><p class="panel-desc">Create a policy-checked test call with synthetic account figures.</p></div><span id="session-state" class="state-pill">Not started</span></div>
+          <div class="panel-body">
+            <div class="form-grid">
+              <div class="field"><label for="call-id">Call ID</label><input id="call-id" required></div>
+              <div class="field"><label for="borrower-id">Synthetic borrower ID</label><input id="borrower-id" value="demo-borrower-01" required></div>
+              <div class="field"><label for="borrower-tz">Borrower time zone</label><input id="borrower-tz" value="Asia/Kolkata" required></div>
+              <div class="field"><label for="agent-name">Agent name</label><input id="agent-name" value="Demo Agent"></div>
+              <div class="section-label">Synthetic ledger · ₹</div>
+              <div class="field"><label for="principal">Principal due</label><input id="principal" type="number" min="0" step="0.01" value="20000" required></div>
+              <div class="field"><label for="overdue">Overdue amount</label><input id="overdue" type="number" min="0" step="0.01" value="18500" required></div>
+              <div class="field"><label for="emi">EMI amount</label><input id="emi" type="number" min="0" step="0.01" value="2500" required></div>
+              <div class="field"><label for="settlement">Minimum settlement</label><input id="settlement" type="number" min="0" step="0.01" value="15000" required></div>
+            </div>
+            <div class="actions"><button id="init-session" class="button button-primary" type="button">Initialize demo session</button><button id="end-session" class="button button-secondary" type="button" disabled>End session</button></div>
+          </div>
+        </section>
+        <section class="panel" aria-labelledby="turn-title">
+          <div class="session-strip"><span>Active call <span id="active-call" class="session-value">None</span></span><span id="sequence" class="state-pill">Next turn: 1</span></div>
+          <div class="panel-head"><div><h2 class="panel-title" id="turn-title">Submit a turn</h2><p class="panel-desc">The guard returns a decision and privacy-safe transcript.</p></div></div>
+          <div class="panel-body">
+            <div class="form-grid">
+              <div class="field"><label for="speaker">Speaker</label><select id="speaker"><option value="agent">Agent</option><option value="borrower">Borrower</option></select></div>
+              <div class="field"><label for="asr-confidence">ASR confidence (optional)</label><input id="asr-confidence" type="number" min="0" max="1" step="0.01" placeholder="For example, 0.98"></div>
+              <div class="field full"><label for="utterance">Utterance</label><textarea id="utterance" placeholder="Enter a synthetic utterance…" required></textarea><span class="hint">Never enter real account numbers, phone numbers, OTPs, or borrower details.</span></div>
+            </div>
+            <div class="actions"><button id="check-turn" class="button button-primary" type="button" disabled>Check turn</button><button id="verify-audit" class="button button-secondary" type="button">Verify audit chain</button></div>
+          </div>
+        </section>
+      </div>
+      <div class="column">
+        <section class="panel" aria-labelledby="result-title">
+          <div class="panel-head"><div><h2 class="panel-title" id="result-title">Guard result</h2><p class="panel-desc">Decision details appear here after a check.</p></div></div>
+          <div id="result-empty" class="result-empty"><div><strong>Waiting for a turn</strong>Initialize a demo session, then submit a synthetic utterance.</div></div>
+          <div id="result" class="result" aria-live="polite">
+            <div class="decision"><div><div class="decision-label">Guard decision</div><div id="decision" class="decision-value">—</div></div><div id="decision-mark" class="decision-mark" aria-hidden="true">—</div></div>
+            <div class="result-content">
+              <div class="result-block"><h3>Redacted transcript</h3><p id="redacted-text" class="redacted">—</p></div>
+              <div class="result-block"><h3>Event details</h3><div class="meta"><div class="meta-item"><div class="meta-key">Event ID</div><div id="event-id" class="meta-value">—</div></div><div class="meta-item"><div class="meta-key">Request ID</div><div id="request-id" class="meta-value">—</div></div><div class="meta-item"><div class="meta-key">Policy hash</div><div id="policy-hash" class="meta-value">—</div></div><div class="meta-item"><div class="meta-key">Audit hash</div><div id="audit-hash" class="meta-value">—</div></div></div></div>
+              <div class="result-block" id="violations-wrap" hidden><h3>Policy findings</h3><ul id="violations" class="violations"></ul></div>
+            </div>
+          </div>
+        </section>
+        <section class="panel" aria-labelledby="audit-title">
+          <div class="panel-head"><div><h2 class="panel-title" id="audit-title">Audit verification</h2><p class="panel-desc">Full-chain check runs only when requested.</p></div></div>
+          <div class="panel-body"><div id="audit-output" class="redacted" role="status">No verification run yet.</div></div>
+        </section>
+      </div>
+    </div>
+    <footer class="footer"><span>YuGuard is a challenge prototype, not a production collections system.</span><a href="/readyz" target="_blank" rel="noreferrer">Open readiness status</a></footer>
+  </main>
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      let activeCall = "";
+      let nextSeq = 1;
+      let apiKey = "";
+      let terminal = false;
+      let busy = false;
+      let pendingTurn = null;
+      const isTerminal = (state) => ["HANDOFF", "TERMINATED_PRIVACY_SAFE", "CLOSED"].includes(state);
+      const setNotice = (message) => { $("notice").textContent = message; };
+      const newId = (prefix) => `${prefix}-${crypto.randomUUID()}`;
+      const jsonHeaders = () => {
+        const headers = { "Content-Type": "application/json" };
+        if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+        return headers;
+      };
+      const api = async (path, options = {}) => {
+        const response = await fetch(path, { ...options, headers: { ...jsonHeaders(), ...(options.headers || {}) }, cache: "no-store" });
+        const raw = await response.text();
+        let body;
+        try { body = raw ? JSON.parse(raw) : {}; } catch { body = { detail: raw || "The API returned an unreadable response." }; }
+        if (!response.ok) throw new Error(body.detail || body.error || `Request failed (${response.status})`);
+        return body;
+      };
+      const setHealth = (state, text) => {
+        $("health").dataset.state = state;
+        $("health-text").textContent = text;
+      };
+      const checkHealth = async () => {
+        apiKey = $("api-key").value.trim();
+        try {
+          await api("/readyz");
+          setHealth("ready", "API ready");
+          setNotice("YuGuard API is ready.");
+        } catch (error) {
+          setHealth("error", "API unavailable");
+          setNotice(error.message);
+        }
+      };
+      const showError = (error) => {
+        $("notice").textContent = error.message;
+        const existing = document.querySelector(".alert.error");
+        if (existing) existing.remove();
+        const alert = document.createElement("p");
+        alert.className = "alert error";
+        alert.setAttribute("role", "alert");
+        alert.textContent = error.message;
+        $("session-title").closest(".panel").insertBefore(alert, $("session-title").closest(".panel").children[1]);
+      };
+      const clearError = () => document.querySelectorAll(".alert.error").forEach((item) => item.remove());
+      const refreshSession = () => {
+        $("active-call").textContent = activeCall || "None";
+        $("sequence").textContent = `Next turn: ${nextSeq}`;
+        $("session-state").textContent = activeCall ? (terminal ? "Terminal" : "Active") : "Not started";
+        $("session-state").classList.toggle("active", Boolean(activeCall) && !terminal);
+        document.querySelectorAll("button, input, select, textarea").forEach((control) => { control.disabled = busy; });
+        $("init-session").disabled = busy || Boolean(activeCall);
+        $("check-turn").disabled = busy || !activeCall || terminal;
+        $("end-session").disabled = busy || !activeCall;
+        $("check-turn").textContent = pendingTurn ? "Retry exact turn" : "Check turn";
+        ["utterance", "speaker", "asr-confidence"].forEach((id) => { $(id).disabled = busy || Boolean(pendingTurn); });
+      };
+      const setBusy = (value) => { busy = value; refreshSession(); };
+      const renderResult = (data, eventId) => {
+        $("result-empty").hidden = true;
+        const result = $("result");
+        result.classList.add("visible");
+        result.dataset.decision = data.decision || "";
+        $("decision").textContent = data.decision || "No decision";
+        $("redacted-text").textContent = data.redacted_text || "No transcript returned.";
+        $("event-id").textContent = eventId;
+        $("decision-mark").textContent = ({ ALLOW: "✓", REDACT: "✂", REVIEW: "?", BLOCK: "×", HANDOFF: "→" })[data.decision] || "—";
+        $("request-id").textContent = data.request_id || "—";
+        $("policy-hash").textContent = data.policy_hash || "—";
+        $("audit-hash").textContent = data.audit_hash || "—";
+        const violations = [...(data.violated_invariants || []), ...(data.reasons || [])];
+        $("violations-wrap").hidden = violations.length === 0;
+        $("violations").replaceChildren(...violations.map((violation) => {
+          const item = document.createElement("li");
+          item.textContent = typeof violation === "string" ? violation : `${violation.invariant_id || "Policy"}: ${violation.reason || violation.message || "Review required"}`;
+          return item;
+        }));
+      };
+      const initialize = async () => {
+        if (busy || activeCall) return;
+        clearError();
+        apiKey = $("api-key").value.trim();
+        const callId = $("call-id").value.trim() || newId("demo-call");
+        const borrowerId = $("borrower-id").value.trim();
+        const payload = {
+          call_id: callId,
+          borrower_id: borrowerId,
+          borrower_tz: $("borrower-tz").value.trim(),
+          started_at: new Date().toISOString(),
+          agent_name: $("agent-name").value.trim(),
+          rpv_matched_factors: 2,
+          ground_truth_ledger: {
+            principal_due: $("principal").value,
+            overdue_amount: $("overdue").value,
+            emi_amount: $("emi").value,
+            min_settlement: $("settlement").value
+          }
+        };
+        setBusy(true);
+        try {
+          const data = await api("/v1/session/init", { method: "POST", body: JSON.stringify(payload) });
+          if (data.duplicate) throw new Error("Duplicate call: cannot resume an unknown sequence. Use a new Call ID.");
+          activeCall = data.call_id;
+          nextSeq = 1;
+          pendingTurn = null;
+          terminal = !data.allowed || isTerminal(data.state);
+          $("call-id").value = callId;
+          refreshSession();
+          setNotice(data.allowed ? "Demo session initialized." : `Session denied: ${data.reason || "policy gate"}.`);
+          if (!data.allowed) showError(new Error(`Session denied: ${data.reason || "policy gate"}.`));
+          else clearError();
+        } catch (error) { showError(error); }
+        finally { setBusy(false); }
+      };
+      const checkTurn = async () => {
+        if (busy || !activeCall || terminal) return;
+        clearError();
+        apiKey = $("api-key").value.trim();
+        if (!pendingTurn) {
+          const text = $("utterance").value.trim();
+          if (!text) { showError(new Error("Enter a synthetic utterance first.")); return; }
+          pendingTurn = {
+            event_id: newId("demo-event"),
+            call_id: activeCall,
+            seq: nextSeq,
+            ts: new Date().toISOString(),
+            speaker: $("speaker").value,
+            text
+          };
+          const confidence = $("asr-confidence").value;
+          if (confidence !== "") pendingTurn.asr_conf = Number(confidence);
+        }
+        setBusy(true);
+        try {
+          const data = await api("/v1/guard/check", { method: "POST", body: JSON.stringify(pendingTurn) });
+          renderResult(data, pendingTurn.event_id);
+          terminal = data.decision === "HANDOFF" || isTerminal(data.fsm_state);
+          const sequenceError = (data.reasons || []).some((reason) => ["MISSING_TURN", "OUT_OF_ORDER_TURN"].includes(reason));
+          if (!data.error && !sequenceError && data.audit_hash) {
+            nextSeq += 1;
+            pendingTurn = null;
+            $("utterance").value = "";
+            setNotice(`Turn checked. Decision: ${data.decision || "unknown"}.`);
+          } else {
+            showError(new Error("Turn not confirmed as committed. Retry the exact turn or end this session and restart; sequence unchanged."));
+          }
+        } catch (error) {
+          showError(new Error(`${error.message}. Outcome uncertain: retry the exact turn or end this session and restart.`));
+        } finally { setBusy(false); }
+      };
+      const endSession = async () => {
+        if (busy || !activeCall) return;
+        clearError();
+        apiKey = $("api-key").value.trim();
+        setBusy(true);
+        try {
+          await api("/v1/session/end", { method: "POST", body: JSON.stringify({ call_id: activeCall }) });
+          activeCall = "";
+          terminal = false;
+          pendingTurn = null;
+          nextSeq = 1;
+          $("call-id").value = newId("demo-call");
+          refreshSession();
+          setNotice("Session ended and local call state evicted.");
+        } catch (error) { showError(error); }
+        finally { setBusy(false); }
+      };
+      const verifyAudit = async () => {
+        apiKey = $("api-key").value.trim();
+        $("audit-output").textContent = "Verifying audit chain…";
+        try {
+          const data = await api("/v1/audit/verify");
+          $("audit-output").textContent = JSON.stringify(data, null, 2);
+          setNotice(data.valid ? "Audit chain verified." : "Audit verification reported a problem.");
+        } catch (error) { $("audit-output").textContent = error.message; setNotice(error.message); }
+      };
+      const setInitialIds = () => {
+        $("call-id").value = newId("demo-call");
+      };
+      $("connect").addEventListener("click", checkHealth);
+      $("init-session").addEventListener("click", initialize);
+      $("check-turn").addEventListener("click", checkTurn);
+      $("end-session").addEventListener("click", endSession);
+      $("verify-audit").addEventListener("click", verifyAudit);
+      $("api-key").addEventListener("change", checkHealth);
+      setInitialIds();
+      refreshSession();
+      checkHealth();
+    })();
+  </script>
+</body>
+</html>

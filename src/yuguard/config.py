@@ -53,7 +53,7 @@ class Settings:
     model_path: Path = DEFAULT_MODEL_PATH
     host: str = field(default_factory=lambda: os.environ.get("YUGUARD_HOST", "127.0.0.1"))
     port: int = field(default_factory=lambda: int(os.environ.get("YUGUARD_PORT", "8000")))
-    api_key: str | None = field(default_factory=lambda: os.environ.get("YUGUARD_API_KEY") or None)
+    api_key: str | None = field(default_factory=lambda: os.environ.get("YUGUARD_API_KEY", "123456") or None)
     pii_salt: str = field(default_factory=lambda: os.environ.get("YUGUARD_PII_SALT", "yuguard-local-salt-v1"))
     enable_tamper_demo: bool = field(default_factory=lambda: _flag("YUGUARD_ENABLE_TAMPER_DEMO"))
     allow_chain_mismatch: bool = field(default_factory=lambda: _flag("YUGUARD_ALLOW_CHAIN_MISMATCH"))

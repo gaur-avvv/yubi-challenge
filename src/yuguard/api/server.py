@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from typing import Any
 
-from ..config import Settings
+from ..config import Settings, WEB_DIR
 from ..pipeline import GuardPipeline
 from ..policy_compiler import load_policy
 
@@ -78,7 +78,8 @@ def make_server(settings: Settings | None = None) -> ThreadingHTTPServer:
             # Access logs omit raw paths and request bodies; structured logs are redacted by construction.
             _LOG.info(json.dumps({"ts": __import__("datetime").datetime.now().astimezone().isoformat(),
                                   "level": "INFO", "request_id": getattr(self, "request_id", ""),
-                                  "method": self.command, "status": getattr(self, "_status", 0)}, separators=(",", ":")))
+                                  "method": getattr(self, "command", ""),
+                                  "status": getattr(self, "_status", 0)}, separators=(",", ":")))
 
         def _send(self, status: int, payload: Any, content_type: str = "application/json") -> None:
             if content_type == "application/json":
@@ -161,7 +162,14 @@ def make_server(settings: Settings | None = None) -> ThreadingHTTPServer:
             if not self._prepare():
                 return
             path = urlsplit(self.path).path
-            if path == "/healthz":
+            if path in {"/", "/index.html"}:
+                try:
+                    html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+                except OSError:
+                    self._send(503, {"error": "frontend_unavailable", "request_id": self.request_id})
+                    return
+                self._send(200, html, "text/html")
+            elif path == "/healthz":
                 self._send(200, {"status": "ok", "request_id": self.request_id})
             elif path == "/readyz":
                 # Cheap O(1) readiness: the audit head is exposed without a full
@@ -208,7 +216,8 @@ def make_server(settings: Settings | None = None) -> ThreadingHTTPServer:
                                        "error": type(exc).__name__}, separators=(",", ":")))
                 self._send(503, {"error": "guard_unavailable", "request_id": self.request_id})
 
-    bind_host = settings.host if settings.api_key else "127.0.0.1"
+    # Public demo credentials must never enable a network-wide listener.
+    bind_host = settings.host if settings.api_key and settings.api_key != "123456" else "127.0.0.1"
 
     class BoundedThreadingHTTPServer(ThreadingHTTPServer):
         """Threading server with a bounded number of concurrent workers."""
