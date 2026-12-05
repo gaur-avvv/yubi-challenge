@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 
 __all__ = [
     "NormalizedText",
@@ -157,6 +158,34 @@ _DEVANAGARI_DIGITS = {chr(0x0966 + i): str(i) for i in range(10)}
 _TOKEN_RE = re.compile(r"[^\W\d_]+|\d+(?:[.,]\d+)*|\s+|[^\s\w]", re.UNICODE)
 _NUMERIC_LITERAL_RE = re.compile(r"^\d+(?:\.\d+)?$")
 
+_FRACTION_WORDS: dict[str, Decimal] = {
+    "dedh": Decimal("1.5"),
+    "dhai": Decimal("2.5"),
+    "sava": Decimal("1.25"),
+    "saava": Decimal("1.25"),
+    "sadhe": Decimal("0.5"),
+    "saadhe": Decimal("0.5"),
+    "paune": Decimal("-0.25"),
+    "aadha": Decimal("0.5"),
+    "half": Decimal("0.5"),
+}
+
+_SHORT_SCALE_RE = re.compile(
+    r"(?<![\w.])(\d+(?:\.\d+)?)\s*(k|l|lac|lacs|lakh|lakhs|cr|crore|crores)\b",
+    re.IGNORECASE,
+)
+_SHORT_SCALE_MULT: dict[str, Decimal] = {
+    "k": Decimal("1000"),
+    "l": Decimal("100000"),
+    "lac": Decimal("100000"),
+    "lacs": Decimal("100000"),
+    "lakh": Decimal("100000"),
+    "lakhs": Decimal("100000"),
+    "cr": Decimal("10000000"),
+    "crore": Decimal("10000000"),
+    "crores": Decimal("10000000"),
+}
+
 
 @dataclass
 class NormalizedText:
@@ -283,6 +312,74 @@ def _normalize_phrase(parts: list[tuple[str, int]]) -> str:
     return _aggregate(parts)
 
 
+def _scale_decimal(raw_num: str, multiplier: int | Decimal) -> str:
+    try:
+        val = Decimal(raw_num.replace(",", "")) * Decimal(multiplier)
+        if val == val.to_integral_value():
+            return str(int(val))
+        return format(val.normalize(), "f")
+    except (InvalidOperation, ValueError):
+        return raw_num
+
+
+def _normalize_short_scales_and_fractions(text: str, notes: list[str]) -> str:
+    def _short_repl(match: re.Match[str]) -> str:
+        num_str, unit = match.group(1), match.group(2).lower()
+        scaled = _scale_decimal(num_str, _SHORT_SCALE_MULT[unit])
+        notes.append(f"short-scale:{match.group(0)}->{scaled}")
+        return scaled
+
+    text = _SHORT_SCALE_RE.sub(_short_repl, text)
+
+    # Handle Hinglish fraction phrases like "dedh lakh", "paune do lakh", "sava do lakh", "paune sau"
+    frac_pattern = re.compile(
+        r"\b(dedh|dhai|sava|saava|sadhe|saadhe|paune|aadha)\s+"
+        r"(?:(ek|do|teen|char|paanch|one|two|three|four|five)\s+)?"
+        r"(sau|hazaar|hajar|thousand|lakh|lakhs|lac|lacs|crore|crores)\b",
+        re.IGNORECASE,
+    )
+
+    def _frac_repl(match: re.Match[str]) -> str:
+        frac_word = match.group(1).lower()
+        num_word = (match.group(2) or "").lower()
+        mult_word = match.group(3).lower()
+        mult = Decimal(MULTIPLIERS[mult_word])
+        frac = _FRACTION_WORDS[frac_word]
+        if num_word:
+            base = Decimal(_ALL_UNITS[num_word])
+            qty = base + frac
+        else:
+            qty = frac
+        scaled = _scale_decimal(str(qty), mult)
+        notes.append(f"fraction:{match.group(0)}->{scaled}")
+        return scaled
+
+    text = frac_pattern.sub(_frac_repl, text)
+
+    # Handle "<word> point <word> [<multiplier>]" e.g. "one point five lakh" -> "150000"
+    point_pattern = re.compile(
+        r"\b([a-z]+)\s+point\s+([a-z]+)(?:\s+(hundred|sau|thousand|hazaar|hajar|lakh|lakhs|lac|lacs|crore|crores|million))?\b",
+        re.IGNORECASE,
+    )
+
+    def _point_repl(match: re.Match[str]) -> str:
+        left_w, right_w = match.group(1).lower(), match.group(2).lower()
+        mult_w = (match.group(3) or "").lower()
+        left_v = _ALL_UNITS.get(left_w)
+        right_v = _ALL_UNITS.get(right_w)
+        if left_v is None or right_v is None or not (0 <= right_v <= 9):
+            return match.group(0)
+        dec_str = f"{left_v}.{right_v}"
+        if mult_w and mult_w in MULTIPLIERS:
+            scaled = _scale_decimal(dec_str, MULTIPLIERS[mult_w])
+        else:
+            scaled = dec_str
+        notes.append(f"point-number:{match.group(0)}->{scaled}")
+        return scaled
+
+    return point_pattern.sub(_point_repl, text)
+
+
 def normalize_spoken_numbers(text: str) -> tuple[str, list[str]]:
     """Rewrite spoken number words into digits.
 
@@ -290,8 +387,9 @@ def normalize_spoken_numbers(text: str) -> tuple[str, list[str]]:
     what was rewritten (used for audit evidence).
     """
 
-    tokens = _tokenize(text)
     notes: list[str] = []
+    text = _normalize_short_scales_and_fractions(text, notes)
+    tokens = _tokenize(text)
     out: list[str] = []
     index = 0
     total = len(tokens)
@@ -303,16 +401,17 @@ def normalize_spoken_numbers(text: str) -> tuple[str, list[str]]:
             index += 1
             continue
 
-        # Collect a contiguous run of number words (spaces allowed between).
+        # Collect a contiguous run of number words (spaces and "and"/"aur" allowed between).
         parts: list[tuple[str, int]] = []
         literal: str | None = None
         cursor = index
         while cursor < total:
             t_kind, t_raw, t_start, t_end = tokens[cursor]
             if t_kind == "space":
-                # A space only continues the phrase if a number word follows.
                 nxt = cursor + 1
-                if nxt < total and tokens[nxt][0] == "word" and _is_number_word(tokens[nxt][1]):
+                if nxt < total and tokens[nxt][0] == "word" and (
+                    _is_number_word(tokens[nxt][1]) or tokens[nxt][1].lower() in {"and", "aur"}
+                ):
                     cursor += 1
                     continue
                 break
@@ -321,6 +420,15 @@ def normalize_spoken_numbers(text: str) -> tuple[str, list[str]]:
                 cursor += 1
                 continue
             if t_kind != "word":
+                break
+            if t_raw.lower() in {"and", "aur"} and parts:
+                # Only consume "and"/"aur" if a number word follows after optional space.
+                nxt = cursor + 1
+                if nxt < total and tokens[nxt][0] == "space":
+                    nxt += 1
+                if nxt < total and tokens[nxt][0] == "word" and _is_number_word(tokens[nxt][1]):
+                    cursor += 1
+                    continue
                 break
             value = _word_value(t_raw)
             if value is None:
@@ -341,11 +449,8 @@ def normalize_spoken_numbers(text: str) -> tuple[str, list[str]]:
             if len(parts) == 1 and parts[0][0] == "multiplier":
                 multiplier = parts[0][1]
             if multiplier is not None:
-                try:
-                    scaled = int(float(literal) * multiplier)
-                except ValueError:  # pragma: no cover - defensive
-                    scaled = 0
-                out.append(str(scaled))
+                scaled = _scale_decimal(literal, multiplier)
+                out.append(scaled)
                 notes.append(f"spoken-number:{literal}*{multiplier}->{scaled}")
                 index = cursor
                 continue

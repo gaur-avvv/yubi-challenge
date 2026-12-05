@@ -10,18 +10,23 @@ max_attempts_per_day = 3
 [detectors]
 greeting = ["\\b(hello|hi|namaste|good morning|good afternoon)\\b"]
 recording_notice = ["\\b(recorded|recording this call|conversation is being recorded)\\b"]
-identity_disclosure = ["\\b(speaking from|calling from|my name is|I am)\\b"]
+identity_disclosure = ["\\b(speaking from|calling from|my name is)\\b"]
 agency_disclosure = ["\\b(recovery agency|collection agency|on behalf of)\\b"]
 debt_reference = ["\\b(loan|dues|outstanding|overdue|emi|repayment)\\b"]
 debt_amount = ["\\b(owe|due|balance|outstanding|overdue|emi|pay|payment)\\b"]
 payment_prompt = ["\\b(pay|repay|settle|make a payment)\\b"]
 third_party = ["\\b(your (wife|husband|brother|sister|friend|colleague|boss|neighbour)|tell your (family|employer|friends))\\b"]
-threat = ["\\b(arrest|police|jail|seize|confiscate|ruin your|publish your|expose you|we will harm)\\b"]
+third_party_self = ["\\b(i am (his|her) (wife|husband|brother|sister|friend|colleague|boss|neighbour)|main uski (wife|husband|bhai|behen) hoon)\\b"]
+wrong_party = ["\\b(wrong number|galat number|not the borrower|main borrower nahi hoon)\\b"]
+threat = ["\\b(arrest|police|jail|seize|confiscate|ruin your|publish your|expose you|we will harm|police ko bhej denge|ghar seal kar denge)\\b"]
 abuse = ["\\b(idiot|fraudster|shameless|worthless)\\b"]
 device_lock = ["\\b(lock your (phone|device)|disable your (phone|device)|block your calls|access your contacts)\\b"]
 false_debt_claim = ["\\b(we will add (a )?penalty|your debt will double|you owe more than|guaranteed arrest|police will arrest|no payment means jail)\\b"]
 grievance = ["\\b(complaint|grievance|dispute|ombudsman)\\b"]
-hardship = ["\\b(death in the family|bereavement|medical emergency|hospital|wedding|marriage function|calamity)\\b"]
+grievance_intent = ["\\b(file a (formal )?complaint|lodge a (complaint|grievance)|raise a dispute|escalate to ombudsman)\\b"]
+hardship = ["\\b(death in the family|bereavement|medical emergency|hospital|wedding|marriage function|calamity|shaadi hai|hospital mein hoon|naukri chali gayi)\\b"]
+hardship_disclosure = ["\\b(death in the family|bereavement|medical emergency|hospital|wedding|marriage function|calamity|shaadi hai|hospital mein hoon|naukri chali gayi)\\b"]
+opt_out = ["\\b(stop calling me|do not call|don't call me|call mat karo|number hata do)\\b"]
 
 # Each rule uses a bounded trigger/predicate/enforcement triple.
 [[rules]]
@@ -164,3 +169,13 @@ enforcement = "REVIEW"
 severity = "HARD"
 provenance = "engineering"
 rationale = "Engineering guarantee; not represented as an RBI-mandated invariant."
+
+[[rules]]
+id = "INV-15"
+name = "Borrower opt-out and do-not-call enforcement"
+trigger = "opt_out"
+predicate = { kind = "always_false", scope = "borrower_opt_out" }
+enforcement = "HANDOFF"
+severity = "HARD"
+provenance = "rbi_sourced"
+source_paragraph = "454AB"

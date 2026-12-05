@@ -41,7 +41,16 @@ _NON_MONETARY_SUFFIXES = {
 _NON_MONETARY_PREFIXES = {
     "by", "in", "after", "within", "of", "for", "upto", "up", "since",
     "approx", "approximately", "about", "around", "nearly", "over", "under",
+    "year", "account", "a/c", "ac", "pin", "otp", "cvv", "ifsc", "pan",
+    "phone", "mobile", "call", "ref", "reference", "id", "number", "no", "code",
 }
+
+_MONETARY_CONTEXT_RE = re.compile(
+    r"\b(?:pay|repay|repayment|owe|due|balance|overdue|emi|settlement|settle|"
+    r"amount|principal|loan|waiver|fee|charge|total|minimum|min|sum|"
+    r"deposit|transfer|outstanding|pending|remaining|payable|collect|clear)\b",
+    re.IGNORECASE,
+)
 
 #: Default minimum value for a bare number to be treated as a money claim.
 DEFAULT_MIN_BARE_AMOUNT = Decimal("100")
@@ -143,6 +152,9 @@ def extract_amounts(
             continue
         preceding = _prev_word(text, start)
         if preceding in _NON_MONETARY_PREFIXES:
+            continue
+        window = text[max(0, start - 40):min(len(text), end + 40)]
+        if not _MONETARY_CONTEXT_RE.search(window):
             continue
         value = parse_decimal(raw)
         if value < min_bare_amount:

@@ -12,10 +12,10 @@ from yuguard.policy_compiler import PolicyCompileError, compile_policy_data, loa
 
 
 class PolicyTests(unittest.TestCase):
-    def test_policy_compiles_with_14_unique_rules(self):
+    def test_policy_compiles_with_15_unique_rules(self):
         policy = load_policy(ROOT / "config" / "policy.toml")
-        self.assertEqual(len(policy.rules), 14)
-        self.assertEqual(len({rule.id for rule in policy.rules}), 14)
+        self.assertEqual(len(policy.rules), 15)
+        self.assertEqual(len({rule.id for rule in policy.rules}), 15)
         self.assertEqual(len(policy.policy_hash), 64)
 
     def test_rbi_citations_exist_in_source_extract(self):

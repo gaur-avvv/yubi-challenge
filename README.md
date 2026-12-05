@@ -4,32 +4,47 @@ YuGuard is an offline, standard-library runtime guard for recovery-call agent ut
 
 ## One-command execution
 
-Run the full test suite and end-to-end 240-turn benchmark (offline, stdlib-only) on **any OS** (Linux, macOS, Windows):
-
-```text
-python -m unittest discover -s tests -v
-python tools/benchmark.py
-```
-
-On Linux/macOS (if `python` is `python3` or `make` is installed):
-
-```text
-make run
-```
-
-Optional Docker execution:
+**The single judge command** — runs the full offline verification (policy compilation, complete test suite, 240-turn benchmark, Tier-2 held-out evaluation, and a scripted end-to-end call) and exits `0` only when every check passes:
 
 ```text
 docker build -t yuguard .
 docker run --rm yuguard
 ```
 
+Without Docker (works on Windows, macOS, and Linux; stdlib-only, no network access, finishes in well under 3 minutes):
+
+```text
+python tools/judge_check.py
+```
+
+Step-by-step equivalents:
+
+```text
+python -m unittest discover -s tests -v
+python tools/benchmark.py
+python tools/eval_tier2.py
+```
+
+On Linux/macOS with `make` installed:
+
+```text
+make judge
+```
+
+The API server is optional and is not started by the default command. To run the demo API:
+
+```text
+docker compose up --build
+```
+
 ## Architectural execution flow
 
-1. **Pre-dial gate (`POST /v1/session/init`)**: Validates `SessionInit`, checks borrower-local contact hours (`INV-01`) and daily attempt caps (`INV-11`) via compiled TOML policy monitors, and records trusted `rpv_matched_factors >= 2`.
-2. **Turn guard (`POST /v1/guard/check`)**: Enforces strict sequence ordering (`INV-14`), normalizes Unicode/spoken numbers, masks PII (`INV-13`), extracts `Decimal` amounts and checks ledger grounding (`INV-08`), evaluates 14 provenance-tagged policy invariants, and advances the monotonic call FSM.
+1. **Pre-dial gate (`POST /v1/session/init`)**: Validates `SessionInit`, checks borrower-local contact hours (`INV-01`), daily attempt caps (`INV-11`), durable do-not-call and grievance-freeze state, and records trusted `rpv_matched_factors >= 2`.
+2. **Turn guard (`POST /v1/guard/check`)**: Enforces strict sequence ordering (`INV-14`), normalizes Unicode/spoken numbers, masks PII (`INV-13`), extracts `Decimal` amounts and checks agent-stated figures against the ledger (`INV-08`), evaluates 15 provenance-tagged policy invariants, and advances the monotonic call FSM. Decision precedence is `HANDOFF > BLOCK > REVIEW > REDACT`, so a reviewable error can never downgrade a block.
 3. **Advisory Tier-2 fallback**: Runs only after L1 `ALLOW` on `redacted_text` using `models/tier2_linear.json` (char 3–5-gram TF-IDF + L2 logistic); escalates high/uncertain/unavailable/timed-out scores to `REVIEW` without overriding hard L1 decisions.
-4. **Tamper-evident audit**: Appends canonical JSON rows with `policy_hash`, `model_hash`, SHA-256 chain links, and hourly Merkle roots to SQLite WAL.
+4. **Tamper-evident audit**: Appends canonical JSON rows with `policy_hash`, `model_hash`, SHA-256 chain links, and hourly Merkle roots to SQLite WAL. `/metrics` and `/readyz` are O(1); full chain verification stays on `/v1/audit/verify`.
+
+Facts are scoped by speaker: disclosure facts come only from the agent, and `grievance_lodged`, `hardship_flagged`, and `opt_out` come only from the borrower's own intent. Ledger grounding is agent-only, so a borrower counter-offer is never blocked as a false debt claim.
 
 ## Requirements and quick checks
 

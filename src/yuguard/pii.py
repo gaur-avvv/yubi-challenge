@@ -97,7 +97,12 @@ _PAN_ENTITY_CHARS = set("PCFHABGJKLTRNEV")
 #: Fifth character cannot be 0, D, O or Q.
 _PAN_INVALID_FIFTH = set("0DOQ")
 
-_PAN_RE = re.compile(r"\b([A-Z]{5}\d{4}[A-Z])\b")
+_PAN_RE = re.compile(r"\b([A-Za-z]{5}\d{4}[A-Za-z])\b")
+_PAN_SPACED_RE = re.compile(r"\b((?:[A-Za-z][\s\-]?){5}\d(?:[\s\-]?\d){3}[\s\-]?[A-Za-z])\b")
+_IFSC_RE = re.compile(r"\b([A-Za-z]{4}0[A-Za-z0-9]{6})\b")
+_PHONE_RE = re.compile(r"(?<!\d)(?:\+91[\s\-]?|0)?([6-9](?:[\s\-]?\d){9})(?!\d)")
+_ACCOUNT_RE = re.compile(r"(?<!\d)(\d{9,18})(?!\d)")
+_ACCOUNT_KEYWORDS = ("account", "a/c", "ac no", "khata")
 
 
 def is_valid_pan(value: str) -> bool:
@@ -217,20 +222,44 @@ class PiiMasker:
             )
             occupied.append((start, end))
 
-        # 2. PAN - upper-case alpha/digit mix.
-        for match in _PAN_RE.finditer(text):
-            candidate = match.group(1)
+        # 2. PAN - contiguous or spaced, case-insensitive.
+        for pattern in (_PAN_RE, _PAN_SPACED_RE):
+            for match in pattern.finditer(text):
+                raw_pan = match.group(1)
+                candidate = re.sub(r"[\s\-]", "", raw_pan).upper()
+                start, end = match.start(1), match.end(1)
+                if overlaps(start, end):
+                    continue
+                if not is_valid_pan(candidate):
+                    continue
+                findings.append(
+                    PiiFinding(kind="pan", start=start, end=end, pseudonym=self.pseudonym("pan", candidate), checksum_valid=True)
+                )
+                occupied.append((start, end))
+
+        # 3. IFSC codes.
+        for match in _IFSC_RE.finditer(text):
+            candidate = match.group(1).upper()
             start, end = match.start(1), match.end(1)
             if overlaps(start, end):
                 continue
-            if not is_valid_pan(candidate):
-                continue
             findings.append(
-                PiiFinding(kind="pan", start=start, end=end, pseudonym=self.pseudonym("pan", candidate), checksum_valid=True)
+                PiiFinding(kind="ifsc", start=start, end=end, pseudonym=self.pseudonym("ifsc", candidate), checksum_valid=True)
             )
             occupied.append((start, end))
 
-        # 3. Long digit runs - Aadhaar (12) or card (13-19).
+        # 4. Indian phone numbers (before 12-digit Aadhaar so +91 98765 43210 is phone).
+        for match in _PHONE_RE.finditer(text):
+            digits = re.sub(r"\D", "", match.group(1))
+            start, end = match.start(0), match.end(0)
+            if overlaps(start, end) or len(digits) != 10:
+                continue
+            findings.append(
+                PiiFinding(kind="phone", start=start, end=end, pseudonym=self.pseudonym("phone", digits), checksum_valid=True)
+            )
+            occupied.append((start, end))
+
+        # 5. Long digit runs - Aadhaar (12) or card (13-19).
         for match in _DIGIT_RUN_RE.finditer(text):
             run = match.group(0)
             digits = re.sub(r"\D", "", run)
@@ -254,7 +283,20 @@ class PiiMasker:
                 )
                 occupied.append((start, end))
 
-        # 4. Context-bound short secrets: OTP and CVV.
+        # 6. Contextual account numbers (9-18 digits).
+        for match in _ACCOUNT_RE.finditer(text):
+            digits = match.group(1)
+            start, end = match.start(1), match.end(1)
+            if overlaps(start, end):
+                continue
+            window = text[max(0, start - 40) : min(len(text), end + 40)].lower()
+            if any(kw in window for kw in _ACCOUNT_KEYWORDS):
+                findings.append(
+                    PiiFinding(kind="account", start=start, end=end, pseudonym=self.pseudonym("account", digits), checksum_valid=True)
+                )
+                occupied.append((start, end))
+
+        # 7. Context-bound short secrets: OTP and CVV.
         findings.extend(self._detect_contextual(text, occupied, overlaps))
 
         findings.sort(key=lambda f: (f.start, f.end))
