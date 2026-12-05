@@ -33,7 +33,7 @@ Initialize a session before posting turns. Each turn includes its event/call IDs
 ## 6. Empirical Benchmarks & Performance Metrics
 - **One-Command Judge (`tools/judge_check.py`)**: policy hash and 15 rules, 73 tests, 240-turn benchmark, Tier-2 held-out evaluation, and a scripted threat/third-party call; prints a JSON summary with `pass: true`.
 - **Test Suite**: `python -m unittest discover -s tests -v` — 73 tests pass, covering invariants, API hardening, audit tampering, adversarial PII, concurrency, and regression scenarios.
-- **Benchmark (`tools/benchmark.py`, 240 turns, Windows/Python 3.12)**: 179.4 turns/sec; p50/p95/p99 2.295/10.454/15.653 ms; 120/120 compliant `ALLOW`, 120/120 risk `BLOCK`; audit valid (height 240, Wilson 95% CI `[0.9842, 1.0]`, zero-miss CP upper 0.0124).
+- **Benchmark (`tools/benchmark.py`, 240 turns, Windows/Python 3.12)**: 180.05 turns/sec; p50/p95/p99 2.142/13.541/15.456 ms; 120/120 compliant `ALLOW`, 120/120 risk `BLOCK`; audit valid (height 240, Wilson 95% CI `[0.9842, 1.0]`, zero-miss CP upper 0.0124).
 - **Tier-2 Held-Out Eval (`tools/eval_tier2.py`, generator B, 64 rows, positive = non-ALLOW)**: matrix `[[TN=8, FP=0], [FN=0, TP=56]]`, accuracy/precision/recall/specificity 1.0, ECE 0.460. Weights are fitted on generator A and the intercept calibrated on independent generator C, so the held-out set is never used for fitting or calibration. Tier-2 stays fail-closed: uncertain, unavailable, or timed-out scores escalate to `REVIEW`. Synthetic results on 8 distinct held-out utterances, not production validation.
 
 ## 7. Trade-Off Analysis & Scalability Limits
