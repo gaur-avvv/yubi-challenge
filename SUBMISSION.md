@@ -4,7 +4,7 @@
 **Candidate Name:** Gaurav Singh  
 **Institution & Roll Identifier:** VIT | 23BCE0097  
 **GitHub Repository Link:** https://github.com/gaur-avvv/yubi-challenge  
-**Target Commit Hash:** `472c48f938a5544e09ea554e2e510871db589c49`
+**Target Commit Hash:** `389482bcca0b65bf1c85fa9a13c7d821790163d7`
 
 ## 1. Problem Definition
 Debt-recovery voice agents risk harassment, third-party disclosure, off-hour dialing, ungrounded balance claims, and PII leakage. YuGuard is a synchronous pre-TTS guard that checks deterministic policy invariants and records tamper-evident audit events.
