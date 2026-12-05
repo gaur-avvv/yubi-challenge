@@ -5,14 +5,19 @@ services:
       dockerfile: Dockerfile.api
     image: yuguard-api:latest
     ports:
-      - "8000:8000"
+      # Published on loopback only. Use "8000:8000" to expose it on every
+      # host interface, and only behind an authenticated TLS reverse proxy.
+      - "127.0.0.1:8000:8000"
     environment:
       # Fail fast: an empty key disables bearer auth, so require a real one.
-      YUGUARD_API_KEY: "${YUGUARD_API_KEY:?set YUGUARD_API_KEY before starting the API}"
+      # Copy .env.example to .env and generate random values; the public demo
+      # key 123456 would force loopback binding inside the container and make
+      # the published port unreachable.
+      YUGUARD_API_KEY: "${YUGUARD_API_KEY:?set YUGUARD_API_KEY in .env - see .env.example - before starting the API}"
       YUGUARD_HOST: "0.0.0.0"
       YUGUARD_PORT: "8000"
       YUGUARD_LEDGER: "/app/var/yuguard.sqlite3"
-      YUGUARD_PII_SALT: "${YUGUARD_PII_SALT:?set YUGUARD_PII_SALT to a secret value}"
+      YUGUARD_PII_SALT: "${YUGUARD_PII_SALT:?set YUGUARD_PII_SALT in .env - see .env.example - to a secret value}"
     volumes:
       - yuguard-var:/app/var
     healthcheck:

@@ -2,6 +2,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .hypothesis/
+.env
+.env.*
+!.env.example
 var/
 *.sqlite3
 *.sqlite3-wal
